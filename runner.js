@@ -345,6 +345,20 @@ function classifyLogin(snap, beforeUrl) {
   return 'unknown';
 }
 
+function hostOf(u) {
+  try {
+    const withScheme = String(u).includes('://') ? String(u) : 'https://' + String(u);
+    return new URL(withScheme).hostname.toLowerCase().replace(/^www\./, '');
+  } catch (e) {
+    return '';
+  }
+}
+
+function hostsMatch(a, b) {
+  if (!a || !b) return false;
+  return a === b || a.endsWith('.' + b) || b.endsWith('.' + a);
+}
+
 async function fetchCredentials() {
   if (!CRED_FETCH_URL) return { ok: false, status: 0 };
   try {
@@ -357,6 +371,12 @@ async function fetchCredentials() {
       if (!j || !j.username || !j.password) {
         log('cred fetch: 200 without usable credentials');
         return { ok: false, status: 200 };
+      }
+      const siteHost = hostOf(j.site);
+      const targetHost = hostOf(TARGET_URL);
+      if (!hostsMatch(siteHost, targetHost)) {
+        log('cred fetch: site mismatch, stored for "' + (j.site || '(none)') + '" but the run opens "' + TARGET_URL + '"');
+        return { ok: false, status: -1, site: j.site || '', target: targetHost };
       }
       loginUser = String(j.username);
       loginPass = String(j.password);
@@ -668,7 +688,9 @@ async function deliver(result, task, page) {
   if (TASK === 'login' && CRED_FETCH_URL) {
     const fetched = await fetchCredentials();
     if (!fetched.ok) {
-      const reason = fetched.status === 410
+      const reason = fetched.status === -1
+        ? '🔒 بيانات الدخول محفوظة لموقع آخر (' + (fetched.site || 'غير معروف') + ')، وهذا الرابط (' + (fetched.target || '') + '). لن أستخدمها هنا.'
+        : fetched.status === 410
         ? '⌛ انتهت صلاحية رابط الدخول: استُخدم مرة واحدة أو مرّ أكثر من 10 دقائق.\nاطلب تسجيل الدخول من جديد.'
         : fetched.status === 404
           ? '⚠️ ما في حساب محفوظ لهالموقع.'
