@@ -14,7 +14,12 @@ A GitHub Actions web agent. One dispatch opens one page with Playwright (Chromiu
 | `send_image` | `true` sends a full-page screenshot as a photo; default `false` sends text only |
 | `watch` | re-check the page every `interval` seconds, `max_checks` times, and send only when the text changes |
 | `dry_run` | do everything except send to Telegram; the verdict is only logged (use this for tests) |
+| `force_live` | allow a live send during quiet hours; without it a live run is refused between 23:00 and 09:00 Europe/Istanbul |
 | `cred_fetch_url` / `cred_run_token` | login task only: one-time credential endpoint and its run token |
+
+## Quiet hours
+
+Between 23:00 and 09:00 Europe/Istanbul the runner refuses any run that would send to Telegram unless `dry_run=true` or `force_live=true`. The refusal is logged, nothing runs and nothing is sent, so a stray dispatch cannot wake him.
 
 ## Task names
 

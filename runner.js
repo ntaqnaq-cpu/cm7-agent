@@ -18,6 +18,10 @@ const INTERVAL = Math.max(30, parseInt(process.env.INTERVAL || '300', 10) || 300
 const MAX_CHECKS = Math.max(1, parseInt(process.env.MAX_CHECKS || '6', 10) || 6);
 const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
 const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
+const FORCE_LIVE = String(process.env.FORCE_LIVE || '').toLowerCase() === 'true';
+const QUIET_TZ = (process.env.RUNNER_TZ || 'Europe/Istanbul').trim();
+const QUIET_FROM = 23;
+const QUIET_TO = 9;
 const CRED_SITE = (process.env.CRED_SITE || '').trim();
 const CRED_USER_SECRET = process.env.CRED_USER_SECRET || '';
 const CRED_PASS_SECRET = process.env.CRED_PASS_SECRET || '';
@@ -827,6 +831,12 @@ async function deliver(result, task, page) {
 }
 
 (async () => {
+  const localHour = parseInt(new Intl.DateTimeFormat('en-GB', { timeZone: QUIET_TZ, hour: '2-digit', hour12: false }).format(new Date()), 10);
+  const quiet = localHour >= QUIET_FROM || localHour < QUIET_TO;
+  if (quiet && !DRY_RUN && !FORCE_LIVE) {
+    console.log('refused: quiet hours in ' + QUIET_TZ + ' (local hour ' + localHour + '), task=' + TASK + ' without dry_run=true and without force_live=true. Nothing was run and nothing was sent.');
+    process.exit(1);
+  }
   console.log('run task=' + TASK + ' url=' + TARGET_URL + ' send_image=' + SEND_IMAGE + (WATCH ? ' watch' : '') + (DRY_RUN ? ' dry-run' : ''));
   if (!TASK_NAMES.includes(TASK)) {
     await sendMessage('🤖 مهمة غير معروفة: ' + TASK + '\nالمهام المتاحة: ' + TASK_NAMES.join(', '));

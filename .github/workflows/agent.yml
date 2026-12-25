@@ -36,6 +36,11 @@ on:
         type: boolean
         required: false
         default: false
+      force_live:
+        description: 'Allow a live send during quiet hours 23:00-09:00 (Europe/Istanbul). Only with an explicit request'
+        type: boolean
+        required: false
+        default: false
       session:
         description: 'Name of a repository secret holding a base64 Playwright storageState (e.g. SESSION_EXAMPLE). Empty = no saved session'
         required: false
@@ -96,6 +101,7 @@ jobs:
           RUNNER_FETCH_KEY: ${{ secrets.RUNNER_FETCH_KEY }}
           AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           DRY_RUN: ${{ inputs.dry_run }}
+          FORCE_LIVE: ${{ inputs.force_live }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}
