@@ -8,7 +8,7 @@ on:
         required: true
         default: 'https://example.com'
       task:
-        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file'
+        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file | login'
         required: false
         default: 'summarise'
       instruction:
@@ -17,6 +17,10 @@ on:
         default: ''
       task_args:
         description: 'Task arguments as JSON, e.g. {"selector":"#main"} or {"query":"iphone"} or {"fields":[{"selector":"#email","value":"a@b.c"}],"submit_selector":"#go"}'
+        required: false
+        default: ''
+      cred_site:
+        description: 'Login task only: key for the CRED_<SITE>_USER and CRED_<SITE>_PASS secrets, e.g. TIKTOK. Refused on the public repo'
         required: false
         default: ''
       session:
@@ -72,6 +76,9 @@ jobs:
           TASK: ${{ inputs.task }}
           TASK_ARGS: ${{ inputs.task_args }}
           INSTRUCTION: ${{ inputs.instruction }}
+          CRED_SITE: ${{ inputs.cred_site }}
+          CRED_USER: ${{ secrets[format('CRED_{0}_USER', inputs.cred_site)] }}
+          CRED_PASS: ${{ secrets[format('CRED_{0}_PASS', inputs.cred_site)] }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}

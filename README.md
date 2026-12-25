@@ -16,7 +16,7 @@ A GitHub Actions web agent. One dispatch opens one page with Playwright (Chromiu
 
 ## Task names
 
-`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`
+`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`
 
 `task_args` examples:
 
@@ -32,6 +32,17 @@ A GitHub Actions web agent. One dispatch opens one page with Playwright (Chromiu
 ```
 
 Every task reads the live page with CSS selectors or `page.evaluate`; nothing is hardcoded per site.
+
+## login (private repo only)
+
+`task: login` with `cred_site: TIKTOK` signs in with the repository secrets `CRED_TIKTOK_USER` and `CRED_TIKTOK_PASS`:
+
+- it fills the identifier and password fields (common selectors first, then the site's own ids), submits once, waits, and reports one of: `✅ تم الدخول`, `🔒 كابتشا`, `🔒 رمز تحقق مطلوب`, `❌ بيانات غلط`, or `❌ نتيجة غير معروفة` with the visible error text and the final URL;
+- it never tries a second password, and retries the same submit at most once;
+- it refuses to run outside `ntaqnaq-cpu/cm7-agent-private`, because dispatch inputs and logs of the public repo are public;
+- the credential values are masked everywhere: every message, caption and log line passes through a masker that knows the two values literally, on top of the pattern-based masking.
+
+A login does not survive the run: the browser is thrown away. For day-to-day use, log in once by hand, capture the session and store it as `SESSION_<SITE>` (below), so later runs start logged in without credentials at all.
 
 ## Sessions (keeping a login between runs)
 

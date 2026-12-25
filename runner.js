@@ -18,6 +18,13 @@ const INTERVAL = Math.max(30, parseInt(process.env.INTERVAL || '300', 10) || 300
 const MAX_CHECKS = Math.max(1, parseInt(process.env.MAX_CHECKS || '6', 10) || 6);
 const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
 const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
+const CRED_SITE = (process.env.CRED_SITE || '').trim();
+const CRED_USER = process.env.CRED_USER || '';
+const CRED_PASS = process.env.CRED_PASS || '';
+const REPO = process.env.GITHUB_REPOSITORY || '';
+const LOGIN_ALLOWED_REPO = 'ntaqnaq-cpu/cm7-agent-private';
+// values that must never appear in any log line or message
+const RUNTIME_SECRETS = [CRED_USER, CRED_PASS].filter((v) => v && v.length >= 3);
 const SHOT = 'screenshot.png';
 const DOWNLOAD_DIR = 'downloads';
 const MAX_MESSAGE = 3900;
@@ -25,7 +32,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login',
 ];
 
 let TASK_ARGS = {};
@@ -68,6 +75,14 @@ function maskSecrets(text) {
   if (!text) return { text: '', count: 0 };
   let out = String(text);
   let count = 0;
+  for (const lit of RUNTIME_SECRETS) {
+    if (!lit) continue;
+    const parts = out.split(lit);
+    if (parts.length > 1) {
+      count += parts.length - 1;
+      out = parts.join(maskValue(lit) + ' (محجوب)');
+    }
+  }
   // key: value / key=value pairs keep the label and mask only the value
   out = out.replace(/((?:api[_-]?key|apikey|token|secret|password|passwd|authorization|bearer|private[_-]?key|access[_-]?key|client[_-]?secret|مفتاح|كلمة المرور)\s*[:=]\s*["']?)([^\s"',;()]{8,})/gi, (m, label, value) => {
     if (value.includes('…') || value.includes('محجوب')) return m;
@@ -202,6 +217,116 @@ function clip(text, n) {
 
 function stamp() {
   return new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+}
+
+
+/* ------------------------------------------------------------------ */
+/* login helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+const LOGIN_URL_RE = /\/(login|signin|sign-in|auth|session|sso)(\/|\?|$)/i;
+
+const IDENT_SELECTORS = [
+  'input[name="username"]', 'input[name="email"]', 'input[name="login"]', 'input[name="identifier"]',
+  'input[name="phone"]', 'input[type="email"]', 'input[autocomplete="username"]',
+  'input[id*="username" i]', 'input[id*="email" i]', 'input[id*="login" i]', 'input[type="text"]',
+];
+const PASS_SELECTORS = ['input[name="password"]', 'input[type="password"]', 'input[id*="password" i]'];
+const SUBMIT_SELECTORS = [
+  'button[type="submit"]', 'input[type="submit"]', 'form button[type="submit"]',
+  'button:has-text("Log in")', 'button:has-text("Log In")', 'button:has-text("Sign in")',
+  'button:has-text("تسجيل الدخول")', 'button:has-text("دخول")',
+];
+
+async function firstVisible(page, selectors) {
+  for (const sel of selectors) {
+    try {
+      const loc = page.locator(sel).first();
+      if ((await loc.count()) > 0 && (await loc.isVisible())) return { loc, sel };
+    } catch (e) { /* try the next selector */ }
+  }
+  return null;
+}
+
+async function loginSnapshot(page) {
+  const url = page.url();
+  const text = await pageText(page);
+  const hasPassword = await page.evaluate(() => Array.from(document.querySelectorAll('input[type="password"]')).some((e) => {
+    const r = e.getBoundingClientRect();
+    const st = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+  }));
+  const challenge = await page.evaluate(() => {
+    const sel = [
+      'iframe[src*="captcha"]', 'iframe[src*="hcaptcha"]', 'iframe[src*="recaptcha"]', 'iframe[src*="turnstile"]',
+      '[class*="captcha"]', '[id*="captcha"]', '[class*="Captcha"]', '[class*="slider"]', '[class*="verify-slider"]',
+      '[class*="secsdk-captcha"]', '[id*="captcha_container"]',
+    ];
+    return sel.some((q) => document.querySelector(q));
+  });
+  return { url, text, hasPassword, challenge };
+}
+
+function classifyLogin(snap, beforeUrl) {
+  const t = (snap.text || '').toLowerCase();
+  if (snap.challenge || /verify you are human|are you a robot|slide to verify|drag the slider|enter the characters|unusual traffic|تحقق من أنك|لست روبوت|اسحب|كابتشا/.test(t)) return 'captcha';
+  if (/one-time code|verification code|verify your identity|two-factor|2-step verification|enter the 6-digit|رمز التحقق|رمز التأكيد|التحقق بخطوتين|أدخل الرمز/.test(t)) return '2fa';
+  const errorWords = /incorrect|invalid|wrong|doesn'?t match|didn'?t match|too many (attempts|tries)|unable to sign in|not valid|كلمة المرور غير|بيانات غير صحيحة|اسم المستخدم غير|خطأ في (كلمة|بيانات)|غير صحيحة|غير صحيح/.test(t);
+  if (errorWords && (snap.hasPassword || LOGIN_URL_RE.test(snap.url))) return 'badcreds';
+  if (errorWords) return 'badcreds';
+  const leftLogin = snap.url !== beforeUrl && !LOGIN_URL_RE.test(snap.url);
+  if (!snap.hasPassword && (leftLogin || /log ?out|sign out|my account|profile|تسجيل الخروج|حسابي/.test(t))) return 'success';
+  return 'unknown';
+}
+
+async function taskLogin(page) {
+  const site = CRED_SITE || '<SITE>';
+  if (!CRED_USER || !CRED_PASS) {
+    return {
+      body: '⚠️ لا توجد بيانات دخول محفوظة لـ ' + site + '.\nأضف السريْن CRED_' + site + '_USER و CRED_' + site + '_PASS في إعدادات المستودع الخاص.',
+      title: await page.title(),
+    };
+  }
+  console.log('login: credentials present user=yes pass=yes site=' + site);
+
+  const ident = await firstVisible(page, IDENT_SELECTORS);
+  if (!ident) return { body: '(لم أجد حقل اسم المستخدم أو البريد في الصفحة)', title: await page.title() };
+  const pass = await firstVisible(page, PASS_SELECTORS);
+  if (!pass) return { body: '(لم أجد حقل كلمة المرور في الصفحة)', title: await page.title() };
+
+  await ident.loc.fill(CRED_USER);
+  await pass.loc.fill(CRED_PASS);
+  const beforeUrl = page.url();
+  const submit = await firstVisible(page, SUBMIT_SELECTORS);
+  if (submit) await submit.loc.click(); else await pass.loc.press('Enter');
+  try { await page.waitForLoadState('networkidle', { timeout: 20000 }); } catch (e) { /* keep going */ }
+  await page.waitForTimeout(3000);
+
+  let snap = await loginSnapshot(page);
+  let verdict = classifyLogin(snap, beforeUrl);
+  console.log('login: first attempt verdict=' + verdict);
+
+  if (verdict === 'unknown') {
+    const pass2 = await firstVisible(page, PASS_SELECTORS);
+    if (pass2) {
+      await pass2.loc.fill(CRED_PASS);
+      const submit2 = await firstVisible(page, SUBMIT_SELECTORS);
+      if (submit2) await submit2.loc.click(); else await pass2.loc.press('Enter');
+      try { await page.waitForLoadState('networkidle', { timeout: 20000 }); } catch (e) { /* keep going */ }
+      await page.waitForTimeout(3000);
+      snap = await loginSnapshot(page);
+      verdict = classifyLogin(snap, beforeUrl);
+      console.log('login: retry verdict=' + verdict);
+    }
+  }
+
+  const tail = '\nالرابط: ' + snap.url;
+  if (verdict === 'success') return { body: '✅ تم الدخول' + tail, title: await page.title() };
+  if (verdict === 'captcha') return { body: '🔒 كابتشا\nالموقع يطلب تحققًا بشريًا، ولن أحاول حله.' + tail, title: await page.title() };
+  if (verdict === '2fa') return { body: '🔒 رمز تحقق مطلوب\nالموقع يطلب رمزًا أو تحققًا بخطوتين، أوقفت المحاولة.' + tail, title: await page.title() };
+  if (verdict === 'badcreds') return { body: '❌ بيانات غلط\nرفض الموقع بيانات الدخول، ولم أحاول أكثر من مرة.' + tail, title: await page.title() };
+  const visible = clip(snap.text, 600);
+  return { body: '❌ نتيجة غير معروفة\n' + visible + tail, title: await page.title() };
 }
 
 /* ------------------------------------------------------------------ */
@@ -339,6 +464,10 @@ async function runTask(page, name, args) {
       return { body: lines.join('\n'), title: await page.title(), image: true };
     }
 
+    case 'login': {
+      return taskLogin(page);
+    }
+
     case 'download_file': {
       fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
       const sel = args.selector || 'a[href]';
@@ -435,6 +564,12 @@ async function deliver(result, task, page) {
     process.exit(1);
   }
 
+  if (TASK === 'login' && REPO !== LOGIN_ALLOWED_REPO) {
+    await sendMessage('🔒 مهمة الدخول تعمل في المستودع الخاص فقط.\nهذا المستودع عام، ومدخلات التشغيل وسجلاته مرئية للجميع، لذلك لن أستخدم بيانات دخول هنا.');
+    console.log('login task refused: repo ' + (REPO || '(unknown)') + ' is not the private repo');
+    process.exit(1);
+  }
+
   const storageState = loadStorageState();
   const browser = await chromium.launch({ args: ['--no-sandbox'], ...(BROWSER_CHANNEL ? { channel: BROWSER_CHANNEL } : {}) });
   const context = await browser.newContext({
@@ -460,7 +595,7 @@ async function deliver(result, task, page) {
       });
     });
     const text = await pageText(page);
-    if (looksLikeLoginWall(page.url(), text, hasPassword)) {
+    if (TASK !== 'login' && looksLikeLoginWall(page.url(), text, hasPassword)) {
       const why = storageState
         ? 'الجلسة انتهت أو انتهت صلاحيتها، والصفحة تطلب تسجيل الدخول من جديد.'
         : 'الصفحة تطلب تسجيل الدخول ولا توجد جلسة محفوظة لهذا الموقع.';
