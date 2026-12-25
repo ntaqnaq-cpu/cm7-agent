@@ -7,12 +7,24 @@ on:
         description: 'Page URL to open'
         required: true
         default: 'https://example.com'
+      task:
+        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file'
+        required: false
+        default: 'summarise'
       instruction:
-        description: 'What this run is for (shown in the Telegram caption)'
+        description: 'What this run is for (shown in the message)'
+        required: false
+        default: ''
+      task_args:
+        description: 'Task arguments as JSON, e.g. {"selector":"#main"} or {"query":"iphone"} or {"fields":[{"selector":"#email","value":"a@b.c"}],"submit_selector":"#go"}'
+        required: false
+        default: ''
+      session:
+        description: 'Name of a repository secret holding a base64 Playwright storageState (e.g. SESSION_EXAMPLE). Empty = no saved session'
         required: false
         default: ''
       send_image:
-        description: 'Send the full-page screenshot as a photo (otherwise only a short Arabic text summary is sent)'
+        description: 'Also send a full-page screenshot (otherwise only a text message)'
         type: boolean
         required: false
         default: false
@@ -57,7 +69,11 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TARGET_URL: ${{ inputs.url }}
+          TASK: ${{ inputs.task }}
+          TASK_ARGS: ${{ inputs.task_args }}
           INSTRUCTION: ${{ inputs.instruction }}
+          SESSION_NAME: ${{ inputs.session }}
+          SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}
           WATCH: ${{ inputs.watch }}
           INTERVAL: ${{ inputs.interval }}
