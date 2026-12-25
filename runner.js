@@ -21,17 +21,33 @@ const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
 const CRED_SITE = (process.env.CRED_SITE || '').trim();
 const CRED_USER_SECRET = process.env.CRED_USER_SECRET || '';
 const CRED_PASS_SECRET = process.env.CRED_PASS_SECRET || '';
-const CRED_USER_INPUT = process.env.CRED_USER_INPUT || '';
-const CRED_PASS_INPUT = process.env.CRED_PASS_INPUT || '';
-// dispatch inputs win over repo secrets when both are present
-const CRED_USER = CRED_USER_INPUT || CRED_USER_SECRET;
-const CRED_PASS = CRED_PASS_INPUT || CRED_PASS_SECRET;
+
+// dispatch inputs that must not appear in a step env block are read from the event payload
+function eventInput(name) {
+  try {
+    const p = process.env.GITHUB_EVENT_PATH;
+    if (!p) return '';
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'));
+    return (j && j.inputs && j.inputs[name]) || '';
+  } catch (e) {
+    return '';
+  }
+}
+
+const CRED_FETCH_URL = (eventInput('cred_fetch_url') || process.env.CRED_FETCH_URL || '').trim();
+const CRED_RUN_TOKEN = eventInput('cred_run_token') || process.env.CRED_RUN_TOKEN || '';
+
+// credentials for this run: filled by the fetch endpoint, else the repo secrets
+let loginUser = CRED_USER_SECRET;
+let loginPass = CRED_PASS_SECRET;
 const REPO = process.env.GITHUB_REPOSITORY || '';
 const LOGIN_ALLOWED_REPO = 'ntaqnaq-cpu/cm7-agent-private';
 // values that must never appear in any log line or message
-const RUNTIME_SECRETS = [CRED_USER, CRED_PASS, CRED_USER_INPUT, CRED_PASS_INPUT, CRED_USER_SECRET, CRED_PASS_SECRET]
-  .filter((v) => v && v.length >= 3)
-  .filter((v, i, a) => a.indexOf(v) === i);
+const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN].filter((v) => v && v.length >= 3);
+
+function addRuntimeSecret(v) {
+  if (v && v.length >= 3 && !RUNTIME_SECRETS.includes(v)) RUNTIME_SECRETS.push(v);
+}
 const SHOT = 'screenshot.png';
 const DOWNLOAD_DIR = 'downloads';
 const MAX_MESSAGE = 3900;
@@ -286,23 +302,51 @@ function classifyLogin(snap, beforeUrl) {
   return 'unknown';
 }
 
+async function fetchCredentials() {
+  if (!CRED_FETCH_URL) return { ok: false, status: 0 };
+  try {
+    const res = await fetch(CRED_FETCH_URL, {
+      method: 'POST',
+      headers: { 'X-Run-Token': CRED_RUN_TOKEN },
+    });
+    if (res.status === 200) {
+      const j = await res.json().catch(() => null);
+      if (!j || !j.username || !j.password) {
+        log('cred fetch: 200 without usable credentials');
+        return { ok: false, status: 200 };
+      }
+      loginUser = String(j.username);
+      loginPass = String(j.password);
+      addRuntimeSecret(loginUser);
+      addRuntimeSecret(loginPass);
+      log('cred fetch ok (site=' + (j.site || '-') + '), values withheld');
+      return { ok: true, status: 200 };
+    }
+    log('cred fetch failed: HTTP ' + res.status);
+    return { ok: false, status: res.status };
+  } catch (e) {
+    log('cred fetch failed: ' + (e && e.message ? e.message : e));
+    return { ok: false, status: 0 };
+  }
+}
+
 async function taskLogin(page) {
   const site = CRED_SITE || '<SITE>';
-  if (!CRED_USER || !CRED_PASS) {
+  if (!loginUser || !loginPass) {
     return {
-      body: '⚠️ لا توجد بيانات دخول لـ ' + site + '.\nمرّر cred_user و cred_pass مع التشغيل، أو أضف السريْن CRED_' + site + '_USER و CRED_' + site + '_PASS في إعدادات المستودع الخاص.',
+      body: '⚠️ لا توجد بيانات دخول لـ ' + site + '.\nتعذّر جلب بيانات الدخول لهذا التشغيل، ولا توجد أسرار CRED_' + site + '_USER و CRED_' + site + '_PASS في المستودع الخاص.',
       title: await page.title(),
     };
   }
-  console.log('login: credentials present user=yes pass=yes site=' + site + ' source=' + (CRED_USER_INPUT || CRED_PASS_INPUT ? 'dispatch-input' : 'repo-secret'));
+  console.log('login: credentials present user=yes pass=yes site=' + site + ' source=' + (CRED_FETCH_URL ? 'fetch-endpoint' : 'repo-secret'));
 
   const ident = await firstVisible(page, IDENT_SELECTORS);
   if (!ident) return { body: '(لم أجد حقل اسم المستخدم أو البريد في الصفحة)', title: await page.title() };
   const pass = await firstVisible(page, PASS_SELECTORS);
   if (!pass) return { body: '(لم أجد حقل كلمة المرور في الصفحة)', title: await page.title() };
 
-  await ident.loc.fill(CRED_USER);
-  await pass.loc.fill(CRED_PASS);
+  await ident.loc.fill(loginUser);
+  await pass.loc.fill(loginPass);
   const beforeUrl = page.url();
   const submit = await firstVisible(page, SUBMIT_SELECTORS);
   if (submit) await submit.loc.click(); else await pass.loc.press('Enter');
@@ -316,7 +360,7 @@ async function taskLogin(page) {
   if (verdict === 'unknown') {
     const pass2 = await firstVisible(page, PASS_SELECTORS);
     if (pass2) {
-      await pass2.loc.fill(CRED_PASS);
+      await pass2.loc.fill(loginPass);
       const submit2 = await firstVisible(page, SUBMIT_SELECTORS);
       if (submit2) await submit2.loc.click(); else await pass2.loc.press('Enter');
       try { await page.waitForLoadState('networkidle', { timeout: 20000 }); } catch (e) { /* keep going */ }
@@ -575,6 +619,24 @@ async function deliver(result, task, page) {
     await sendMessage('🔒 مهمة الدخول تعمل في المستودع الخاص فقط.\nهذا المستودع عام، ومدخلات التشغيل وسجلاته مرئية للجميع، لذلك لن أستخدم بيانات دخول هنا.\nلا ترسل بيانات دخول إلى هذا المستودع.');
     console.log('login task refused: repo ' + (REPO || '(unknown)') + ' is not the private repo');
     process.exit(1);
+  }
+
+  if (TASK === 'login' && CRED_FETCH_URL) {
+    const fetched = await fetchCredentials();
+    if (!fetched.ok) {
+      const reason = fetched.status === 410
+        ? '⌛ انتهت صلاحية رابط الدخول: استُخدم مرة واحدة أو مرّ أكثر من 10 دقائق.\nاطلب تسجيل الدخول من جديد.'
+        : fetched.status === 404
+          ? '⚠️ ما في حساب محفوظ لهالموقع.'
+          : fetched.status === 401
+            ? '🔑 رمز التشغيل غير صحيح، ولم يُستهلك الرابط. أعد المحاولة برمز صحيح.'
+            : fetched.status === 405
+              ? '⚠️ تعذّر جلب بيانات الدخول: طريقة الطلب غير صحيحة.'
+              : '⚠️ تعذّر جلب بيانات الدخول لهذا التشغيل.';
+      await sendMessage(reason);
+      console.log('login: credential fetch failed (status ' + fetched.status + '), stopping');
+      process.exit(1);
+    }
   }
 
   const storageState = loadStorageState();

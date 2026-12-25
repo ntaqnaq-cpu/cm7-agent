@@ -35,14 +35,16 @@ Every task reads the live page with CSS selectors or `page.evaluate`; nothing is
 
 ## login (private repo only)
 
-`task: login` signs in with either the dispatch inputs `cred_user` / `cred_pass`, or the repository secrets `CRED_<SITE>_USER` / `CRED_<SITE>_PASS` named by `cred_site: TIKTOK`. Dispatch inputs win when both are present, so the bot can pass one user's credentials for one run without storing them in the repo:
+`task: login` signs in with one set of credentials, used for that run only:
 
-- it fills the identifier and password fields (common selectors first, then the site's own ids), submits once, waits, and reports one of: `✅ تم الدخول`, `🔒 كابتشا`, `🔒 رمز تحقق مطلوب`, `❌ بيانات غلط`, or `❌ نتيجة غير معروفة` with the visible error text and the final URL;
-- it never tries a second password, and retries the same submit at most once;
-- it refuses to run outside `ntaqnaq-cpu/cm7-agent-private`, because dispatch inputs and logs of the public repo are public;
-- the credential values are masked everywhere: every message, caption and log line passes through a masker that knows the values literally (dispatch inputs and repo secrets alike), on top of the pattern-based masking.
+- Preferred: the worker passes `cred_fetch_url` and `cred_run_token`. The runner POSTs to that URL (no body, header `X-Run-Token: <cred_run_token>`) before opening the browser, once. `200` returns `{"site","username","password"}`; the values go straight into the masker and are never logged or written anywhere. `401` = wrong run token (not consumed), `410` = link used or older than 10 minutes, `404` = no stored account, `405` = wrong method; each gets its own Arabic message and the run stops.
+- Fallback: repository secrets `CRED_<SITE>_USER` / `CRED_<SITE>_PASS`, named by `cred_site: TIKTOK`.
 
-Credentials in dispatch inputs are only safe on the private repo: on a public repository the event payload is public. The login task refuses to run there at all, and you should never send credentials to it.
+It fills the identifier and password fields (common selectors first, then the site's own ids), submits once, waits, and reports one of `✅ تم الدخول`, `🔒 كابتشا`, `🔒 رمز تحقق مطلوب`, `❌ بيانات غلط`, or `❌ نتيجة غير معروفة` with the visible text and the final URL. It never tries a second password, retries the same submit at most once, and never attempts a captcha.
+
+The task refuses to run outside `ntaqnaq-cpu/cm7-agent-private`: dispatch inputs and logs of the public repo are public.
+
+Every credential value, fetched or from a secret or echoed back by the page, is masked in every message, caption and log line (first 4 and last 4 characters, marked محجوب).
 
 A login does not survive the run: the browser is thrown away. For day-to-day use, log in once by hand, capture the session and store it as `SESSION_<SITE>` (below), so later runs start logged in without credentials at all.
 

@@ -23,12 +23,12 @@ on:
         description: 'Login task only: key for the CRED_<SITE>_USER and CRED_<SITE>_PASS secrets, e.g. TIKTOK. Refused on the public repo'
         required: false
         default: ''
-      cred_user:
-        description: 'Login task only: identifier for this run, overrides CRED_<SITE>_USER. Private repo only'
+      cred_fetch_url:
+        description: 'Login task only: one-time URL returning {"username","password"} for this run (POST with X-Run-Token). Private repo only'
         required: false
         default: ''
-      cred_pass:
-        description: 'Login task only: password for this run, overrides CRED_<SITE>_PASS. Private repo only'
+      cred_run_token:
+        description: 'Login task only: token sent as the X-Run-Token header to cred_fetch_url'
         required: false
         default: ''
       session:
@@ -61,16 +61,7 @@ jobs:
   agent:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # credential inputs live here, not on a step: step-level env is echoed into the log
-    env:
-      CRED_USER_INPUT: ${{ inputs.cred_user }}
-      CRED_PASS_INPUT: ${{ inputs.cred_pass }}
     steps:
-      - name: Mask credentials
-        run: |
-          if [ -n "$CRED_USER_INPUT" ]; then echo "::add-mask::$CRED_USER_INPUT"; fi
-          if [ -n "$CRED_PASS_INPUT" ]; then echo "::add-mask::$CRED_PASS_INPUT"; fi
-
       - name: Checkout
         uses: actions/checkout@v4
 
