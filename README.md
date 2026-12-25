@@ -18,7 +18,7 @@ A GitHub Actions web agent. One dispatch opens one page with Playwright (Chromiu
 
 ## Task names
 
-`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`
+`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`, `clip`
 
 `task_args` examples:
 
@@ -50,6 +50,19 @@ The double key is what makes this safe on a public repository: the run record ex
 Every credential value, fetched or from a secret or echoed back by the page, is masked in every message, caption and log line (first 4 and last 4 characters, marked محجوب).
 
 A login does not survive the run: the browser is thrown away. For day-to-day use, log in once by hand, capture the session and store it as `SESSION_<SITE>` (below), so later runs start logged in without credentials at all.
+
+## clip (Agnes video)
+
+`task: clip` with `{"prompt":"..."}` (or an `instruction`) asks Agnes for a 5 second 720P video and sends it to Telegram:
+
+- `POST https://apihub.agnes-ai.com/v1/videos` with `Authorization: Bearer <AGNES_API_KEY secret>` and `{"model":"agnes-video-2.5-flash","prompt":...,"mode":"text","seconds":"5","size":"720P","aspect_ratio":"16:9"}`;
+- the job id is read from `video_id`, `id`, `data.video_id`, `data.id`, in that order;
+- it polls `GET /agnesapi?video_id=<id>&model_name=agnes-video-2.5-flash` every 2 seconds for up to 45 seconds, reading `status`/`state`/`data.status` and finishing when a `url` appears at the top level, in `data.url` or in `result.url`;
+- the mp4 is downloaded and sent with `sendVideo`;
+- `429` (Cloudflare 1015 from datacenter IPs) retries once, `503 video_queue_full` waits 4 seconds and retries once, `401` reports a bad key;
+- any failure falls back to a four-scene image album with Arabic captions and a one-line note, rendered locally with the same browser.
+
+Without an `AGNES_API_KEY` secret the task says so and sends the album instead. `{"album_test":true}` forces the album path.
 
 ## Sessions (keeping a login between runs)
 

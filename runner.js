@@ -42,8 +42,11 @@ let loginUser = CRED_USER_SECRET;
 let loginPass = CRED_PASS_SECRET;
 const REPO = process.env.GITHUB_REPOSITORY || '';
 const RUNNER_FETCH_KEY = process.env.RUNNER_FETCH_KEY || '';
+const AGNES_BASE = 'https://apihub.agnes-ai.com';
+const AGNES_KEY = process.env.AGNES_API_KEY || '';
+const AGNES_MODEL = 'agnes-video-2.5-flash';
 // values that must never appear in any log line or message
-const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN, RUNNER_FETCH_KEY].filter((v) => v && v.length >= 3);
+const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN, RUNNER_FETCH_KEY, AGNES_KEY].filter((v) => v && v.length >= 3);
 
 function addRuntimeSecret(v) {
   if (v && v.length >= 3 && !RUNTIME_SECRETS.includes(v)) RUNTIME_SECRETS.push(v);
@@ -227,17 +230,16 @@ async function sendVideo(filePath, caption) {
   return data.result;
 }
 
-async function sendMediaGroup(files, caption) {
-  const { text, count } = maskSecrets(caption || '');
-  let body = text.length > 900 ? text.slice(0, 897) + '...' : text;
-  if (count) body += '\n🔒 تم حجب ' + count + ' قيمة.';
+async function sendMediaGroup(files, captions) {
+  const caps = Array.isArray(captions) ? captions : [captions || ''];
   const form = new FormData();
   form.append('chat_id', CHAT_ID);
-  const media = files.map((f, i) => ({
-    type: 'photo',
-    media: 'attach://file' + i,
-    ...(i === 0 && body ? { caption: body } : {}),
-  }));
+  const media = files.map((f, i) => {
+    const { text, count } = maskSecrets(caps[i] || '');
+    let cap = text.length > 900 ? text.slice(0, 897) + '...' : text;
+    if (count) cap += '\n🔒 تم حجب ' + count + ' قيمة.';
+    return { type: 'photo', media: 'attach://file' + i, ...(cap ? { caption: cap } : {}) };
+  });
   form.append('media', JSON.stringify(media));
   files.forEach((f, i) => {
     form.append('file' + i, new Blob([fs.readFileSync(f)], { type: 'image/png' }), path.basename(f));
@@ -443,6 +445,157 @@ async function taskLogin(page) {
   return { body: '❌ نتيجة غير معروفة\n' + visible + tail, title: await page.title() };
 }
 
+
+/* ------------------------------------------------------------------ */
+/* clip: Agnes video API                                               */
+/* ------------------------------------------------------------------ */
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+async function agnesPost(prompt, args) {
+  const body = {
+    model: args.model || AGNES_MODEL,
+    prompt,
+    mode: 'text',
+    seconds: String(args.seconds || '5'),
+    size: args.size || '720P',
+    aspect_ratio: args.aspect_ratio || '16:9',
+  };
+  const res = await fetch(AGNES_BASE + '/v1/videos', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + AGNES_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (e) { /* not json */ }
+  return { status: res.status, text, json };
+}
+
+function agnesJobId(j) {
+  if (!j) return '';
+  return j.video_id || j.id || (j.data && (j.data.video_id || j.data.id)) || '';
+}
+
+async function agnesPoll(id) {
+  const url = AGNES_BASE + '/agnesapi?video_id=' + encodeURIComponent(id) + '&model_name=' + encodeURIComponent(AGNES_MODEL);
+  const deadline = Date.now() + 45000;
+  let lastStatus = '';
+  while (Date.now() < deadline) {
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + AGNES_KEY } });
+    const text = await res.text();
+    let j = null;
+    try { j = JSON.parse(text); } catch (e) { /* not json */ }
+    const status = String((j && (j.status || j.state || (j.data && j.data.status))) || '');
+    if (status && status !== lastStatus) {
+      log('clip: status=' + status);
+      lastStatus = status;
+    }
+    const videoUrl = (j && (j.url || (j.data && j.data.url) || (j.result && j.result.url))) || '';
+    if (videoUrl) return { ok: true, url: videoUrl };
+    if (/fail|error|reject/i.test(status)) return { ok: false, reason: 'status ' + status };
+    await sleep(2000);
+  }
+  return { ok: false, reason: 'timeout' };
+}
+
+async function renderScenes(context, prompt, n) {
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const words = String(prompt).split(/\s+/).filter(Boolean);
+  const per = Math.max(1, Math.ceil(words.length / n));
+  const files = [];
+  const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+  for (let i = 0; i < n; i++) {
+    const chunk = words.slice(i * per, (i + 1) * per).join(' ') || String(prompt);
+    const html = '<html dir="rtl"><body style="margin:0;height:900px;display:flex;align-items:center;justify-content:center;' +
+      'background:linear-gradient(135deg,#0f172a,#1e293b);color:#f8fafc;font-family:system-ui,sans-serif">' +
+      '<div style="text-align:center;padding:60px"><div style="font-size:26px;opacity:.65">مشهد ' + (i + 1) + ' من ' + n + '</div>' +
+      '<div style="font-size:42px;margin-top:28px;line-height:1.45">' + esc(chunk) + '</div></div></body></html>';
+    const p2 = await context.newPage();
+    await p2.setContent(html);
+    const f = path.join(DOWNLOAD_DIR, 'scene-' + (i + 1) + '.png');
+    await p2.screenshot({ path: f });
+    await p2.close();
+    files.push(f);
+  }
+  return files;
+}
+
+async function taskClip(page, args) {
+  const prompt = String(args.prompt || INSTRUCTION || '').trim();
+  const context = page.context();
+
+  if (!prompt) {
+    return { body: '(مهمة clip تحتاج {"prompt":"..."} أو تعليمات في instruction)', title: '' };
+  }
+
+  const asAlbum = async (note) => {
+    const files = await renderScenes(context, prompt, 4);
+    const caps = [note + '\n' + prompt].concat([2, 3, 4].map((i) => 'مشهد ' + i + ' من 4'));
+    return { body: note, album: files, albumCaptions: caps, title: '' };
+  };
+
+  if (args.album_test) return asAlbum('🎬 اختبار المسار البديل: ألبوم من أربعة مشاهد.');
+
+  if (!AGNES_KEY) {
+    const album = await asAlbum('🎬 لا يوجد مفتاح Agnes على هذا المستودع بعد، وهذه أربعة مشاهد بديلة.');
+    return album;
+  }
+
+  let create = await agnesPost(prompt, args);
+
+  if (create.status === 429) {
+    log('clip: 429 from provider edge, retrying once');
+    await sleep(3000);
+    create = await agnesPost(prompt, args);
+    if (create.status === 429) {
+      return asAlbum('🎬 المزوّد حجب الطلب من شبكة الخادم (429). هذه أربعة مشاهد بديلة.');
+    }
+  }
+
+  if (create.status === 503 && /video_queue_full/i.test(create.text || '')) {
+    await sleep(4000);
+    create = await agnesPost(prompt, args);
+    if (create.status === 503) {
+      return asAlbum('⏳ المزوّد مشغول، جرّب بعد دقيقة. وهذه أربعة مشاهد بديلة.');
+    }
+  }
+
+  if (create.status === 401) {
+    return { body: '❌ مفتاح Agnes غير صحيح، لذلك لم أستطع توليد الفيديو.', title: '' };
+  }
+
+  if (create.status !== 200 && create.status !== 201) {
+    log('clip: create failed HTTP ' + create.status + ' body=' + String(create.text || '').slice(0, 200));
+    return asAlbum('🎬 تعذّر توليد الفيديو (HTTP ' + create.status + '). هذه أربعة مشاهد بديلة.');
+  }
+
+  const id = agnesJobId(create.json);
+  if (!id) {
+    log('clip: no job id in response');
+    return asAlbum('🎬 لم يصل معرّف الفيديو من المزوّد. هذه أربعة مشاهد بديلة.');
+  }
+  log('clip: job ' + id + ', polling');
+
+  const poll = await agnesPoll(id);
+  if (!poll.ok) {
+    log('clip: poll failed (' + poll.reason + ')');
+    return asAlbum(poll.reason === 'timeout' ? '⌛ لم ينتهِ الفيديو خلال 45 ثانية. هذه أربعة مشاهد بديلة.' : '🎬 فشل توليد الفيديو. هذه أربعة مشاهد بديلة.');
+  }
+
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const out = path.join(DOWNLOAD_DIR, 'clip-' + id + '.mp4');
+  const res = await fetch(poll.url);
+  if (!res.ok) {
+    log('clip: download failed HTTP ' + res.status);
+    return asAlbum('🎬 تعذّر تنزيل الفيديو. هذه أربعة مشاهد بديلة.');
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  fs.writeFileSync(out, buf);
+  log('clip: downloaded ' + buf.length + ' bytes');
+  return { body: '🎬 الفيديو جاهز\n' + prompt, video: out, title: '' };
+}
+
 /* ------------------------------------------------------------------ */
 /* tasks                                                               */
 /* ------------------------------------------------------------------ */
@@ -583,10 +736,7 @@ async function runTask(page, name, args) {
     }
 
     case 'clip': {
-      return {
-        body: '🎬 مهمة clip جاهزة في الهيكل لكن واجهة Agnes لم تُربط بعد.\nأرسل عقد الواجهة (العنوان، المفتاح، جسم الطلب، شكل الاستجابة والاستعلام) وسأربطها فورًا.',
-        title: await page.title(),
-      };
+      return taskClip(page, args);
     }
 
     case 'download_file': {
@@ -661,7 +811,11 @@ function headerFor(task, title) {
 async function deliver(result, task, page) {
   const head = headerFor(task, result.title);
   const body = head + '\n\n' + (result.body || '');
-  if (result.document) {
+  if (result.video) {
+    await sendVideo(result.video, body);
+  } else if (result.album) {
+    await sendMediaGroup(result.album, result.albumCaptions || body);
+  } else if (result.document) {
     await sendDocument(result.document, body);
   } else if (result.image || SEND_IMAGE) {
     if (!result.image && page) await page.screenshot({ path: SHOT, fullPage: true });
@@ -715,7 +869,8 @@ async function deliver(result, task, page) {
   const page = await context.newPage();
 
   try {
-    await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
+    if (TASK !== 'clip') {
+      await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
       console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
     });
@@ -741,6 +896,7 @@ async function deliver(result, task, page) {
       process.exit(1);
     }
 
+    }
     const first = await runTask(page, TASK, TASK_ARGS);
     let lastHash = await deliver(first, TASK, page);
     console.log('delivered');
