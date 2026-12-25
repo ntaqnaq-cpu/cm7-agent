@@ -13,6 +13,8 @@ A GitHub Actions web agent. One dispatch opens one page with Playwright (Chromiu
 | `session` | name of a repository secret holding a base64 Playwright storageState (e.g. `SESSION_EXAMPLE`); empty means no saved login |
 | `send_image` | `true` sends a full-page screenshot as a photo; default `false` sends text only |
 | `watch` | re-check the page every `interval` seconds, `max_checks` times, and send only when the text changes |
+| `dry_run` | do everything except send to Telegram; the verdict is only logged (use this for tests) |
+| `cred_fetch_url` / `cred_run_token` | login task only: one-time credential endpoint and its run token |
 
 ## Task names
 
@@ -37,12 +39,12 @@ Every task reads the live page with CSS selectors or `page.evaluate`; nothing is
 
 `task: login` signs in with one set of credentials, used for that run only:
 
-- Preferred: the worker passes `cred_fetch_url` and `cred_run_token`. The runner POSTs to that URL (no body, header `X-Run-Token: <cred_run_token>`) before opening the browser, once. `200` returns `{"site","username","password"}`; the values go straight into the masker and are never logged or written anywhere. `401` = wrong run token (not consumed), `410` = link used or older than 10 minutes, `404` = no stored account, `405` = wrong method; each gets its own Arabic message and the run stops.
+- Preferred: the worker passes `cred_fetch_url` and `cred_run_token`. The runner POSTs to that URL (no body, headers `X-Run-Token: <cred_run_token>` and `X-Runner-Key: <RUNNER_FETCH_KEY secret>`) before opening the browser, once. The second header is a repo secret, so a leaked run record (URL plus run token) cannot redeem a credential without it. `200` returns `{"site","username","password"}`; the values go straight into the masker and are never logged or written anywhere. `401` = wrong run token (not consumed), `410` = link used or older than 10 minutes, `404` = no stored account, `405` = wrong method; each gets its own Arabic message and the run stops.
 - Fallback: repository secrets `CRED_<SITE>_USER` / `CRED_<SITE>_PASS`, named by `cred_site: TIKTOK`.
 
 It fills the identifier and password fields (common selectors first, then the site's own ids), submits once, waits, and reports one of `✅ تم الدخول`, `🔒 كابتشا`, `🔒 رمز تحقق مطلوب`, `❌ بيانات غلط`, or `❌ نتيجة غير معروفة` with the visible text and the final URL. It never tries a second password, retries the same submit at most once, and never attempts a captcha.
 
-The task refuses to run outside `ntaqnaq-cpu/cm7-agent-private`: dispatch inputs and logs of the public repo are public.
+The double key is what makes this safe on a public repository: the run record exposes the URL and the run token, but never the repo secret, and the endpoint requires both. Passwords themselves never enter a dispatch input.
 
 Every credential value, fetched or from a secret or echoed back by the page, is masked in every message, caption and log line (first 4 and last 4 characters, marked محجوب).
 

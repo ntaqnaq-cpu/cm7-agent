@@ -41,9 +41,9 @@ const CRED_RUN_TOKEN = eventInput('cred_run_token') || process.env.CRED_RUN_TOKE
 let loginUser = CRED_USER_SECRET;
 let loginPass = CRED_PASS_SECRET;
 const REPO = process.env.GITHUB_REPOSITORY || '';
-const LOGIN_ALLOWED_REPO = 'ntaqnaq-cpu/cm7-agent-private';
+const RUNNER_FETCH_KEY = process.env.RUNNER_FETCH_KEY || '';
 // values that must never appear in any log line or message
-const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN].filter((v) => v && v.length >= 3);
+const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN, RUNNER_FETCH_KEY].filter((v) => v && v.length >= 3);
 
 function addRuntimeSecret(v) {
   if (v && v.length >= 3 && !RUNTIME_SECRETS.includes(v)) RUNTIME_SECRETS.push(v);
@@ -307,7 +307,7 @@ async function fetchCredentials() {
   try {
     const res = await fetch(CRED_FETCH_URL, {
       method: 'POST',
-      headers: { 'X-Run-Token': CRED_RUN_TOKEN },
+      headers: { 'X-Run-Token': CRED_RUN_TOKEN, 'X-Runner-Key': RUNNER_FETCH_KEY },
     });
     if (res.status === 200) {
       const j = await res.json().catch(() => null);
@@ -612,12 +612,6 @@ async function deliver(result, task, page) {
   const chat = await getChat();
   if (!chat.ok) {
     console.error('Chat id does not resolve for this bot; not sending anything.');
-    process.exit(1);
-  }
-
-  if (TASK === 'login' && REPO !== LOGIN_ALLOWED_REPO) {
-    await sendMessage('🔒 مهمة الدخول تعمل في المستودع الخاص فقط.\nهذا المستودع عام، ومدخلات التشغيل وسجلاته مرئية للجميع، لذلك لن أستخدم بيانات دخول هنا.\nلا ترسل بيانات دخول إلى هذا المستودع.');
-    console.log('login task refused: repo ' + (REPO || '(unknown)') + ' is not the private repo');
     process.exit(1);
   }
 

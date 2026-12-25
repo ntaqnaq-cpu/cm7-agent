@@ -31,6 +31,11 @@ on:
         description: 'Login task only: token sent as the X-Run-Token header to cred_fetch_url'
         required: false
         default: ''
+      dry_run:
+        description: 'Do everything but send nothing to Telegram (for tests)'
+        type: boolean
+        required: false
+        default: false
       session:
         description: 'Name of a repository secret holding a base64 Playwright storageState (e.g. SESSION_EXAMPLE). Empty = no saved session'
         required: false
@@ -87,6 +92,8 @@ jobs:
           CRED_SITE: ${{ inputs.cred_site }}
           CRED_USER_SECRET: ${{ secrets[format('CRED_{0}_USER', inputs.cred_site)] }}
           CRED_PASS_SECRET: ${{ secrets[format('CRED_{0}_PASS', inputs.cred_site)] }}
+          RUNNER_FETCH_KEY: ${{ secrets.RUNNER_FETCH_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}
