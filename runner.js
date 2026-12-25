@@ -19,6 +19,10 @@ const MAX_CHECKS = Math.max(1, parseInt(process.env.MAX_CHECKS || '6', 10) || 6)
 const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
 const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
 const FORCE_LIVE = String(process.env.FORCE_LIVE || '').toLowerCase() === 'true';
+// the worker sets this only inside its Telegram update handler, so a reply to a
+// request the user just made can be sent at any hour
+const ALLOW_LIVE = ['ALLOW_LIVE', 'ALLOWLIVE', 'INPUT_ALLOWLIVE']
+  .some((k) => String(process.env[k] || '').toLowerCase() === 'true');
 const QUIET_TZ = (process.env.RUNNER_TZ || 'Europe/Istanbul').trim();
 const QUIET_FROM = 23;
 const QUIET_TO = 9;
@@ -833,8 +837,8 @@ async function deliver(result, task, page) {
 (async () => {
   const localHour = parseInt(new Intl.DateTimeFormat('en-GB', { timeZone: QUIET_TZ, hour: '2-digit', hour12: false }).format(new Date()), 10);
   const quiet = localHour >= QUIET_FROM || localHour < QUIET_TO;
-  if (quiet && !DRY_RUN && !FORCE_LIVE) {
-    console.log('refused: quiet hours in ' + QUIET_TZ + ' (local hour ' + localHour + '), task=' + TASK + ' without dry_run=true and without force_live=true. Nothing was run and nothing was sent.');
+  if (quiet && !DRY_RUN && !FORCE_LIVE && !ALLOW_LIVE) {
+    console.log('refused: quiet hours in ' + QUIET_TZ + ' (local hour ' + localHour + '), task=' + TASK + ' without dry_run=true, allow_live=true or force_live=true. Nothing was run and nothing was sent.');
     process.exit(1);
   }
   console.log('run task=' + TASK + ' url=' + TARGET_URL + ' send_image=' + SEND_IMAGE + (WATCH ? ' watch' : '') + (DRY_RUN ? ' dry-run' : ''));

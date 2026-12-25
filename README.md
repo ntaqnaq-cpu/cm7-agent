@@ -14,12 +14,13 @@ A GitHub Actions web agent. One dispatch opens one page with Playwright (Chromiu
 | `send_image` | `true` sends a full-page screenshot as a photo; default `false` sends text only |
 | `watch` | re-check the page every `interval` seconds, `max_checks` times, and send only when the text changes |
 | `dry_run` | do everything except send to Telegram; the verdict is only logged (use this for tests) |
-| `force_live` | allow a live send during quiet hours; without it a live run is refused between 23:00 and 09:00 Europe/Istanbul |
+| `allow_live` / `allowLive` | set only by the worker's Telegram update handler: the run answers a request the user just made, so it may send during quiet hours |
+| `force_live` | manual override for a live send during quiet hours |
 | `cred_fetch_url` / `cred_run_token` | login task only: one-time credential endpoint and its run token |
 
 ## Quiet hours
 
-Between 23:00 and 09:00 Europe/Istanbul the runner refuses any run that would send to Telegram unless `dry_run=true` or `force_live=true`. The refusal is logged, nothing runs and nothing is sent, so a stray dispatch cannot wake him.
+Between 23:00 and 09:00 Europe/Istanbul the runner refuses any run that would send to Telegram unless `dry_run=true`, `allow_live`/`allowLive` (set by the Telegram update handler when the run answers a request the user just made) or `force_live` is set. The refusal is logged, nothing runs and nothing is sent, so tests and stray dispatches cannot wake him, while a reply to something he asked for at 3am still arrives.
 
 ## Task names
 

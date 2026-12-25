@@ -36,6 +36,16 @@ on:
         type: boolean
         required: false
         default: false
+      allow_live:
+        description: 'Set only by the Telegram update handler: this run answers a request the user just made, so it may send during quiet hours'
+        type: boolean
+        required: false
+        default: false
+      allowLive:
+        description: 'Same as allow_live (camelCase alias used by the worker)'
+        type: boolean
+        required: false
+        default: false
       force_live:
         description: 'Allow a live send during quiet hours 23:00-09:00 (Europe/Istanbul). Only with an explicit request'
         type: boolean
@@ -102,6 +112,8 @@ jobs:
           AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           DRY_RUN: ${{ inputs.dry_run }}
           FORCE_LIVE: ${{ inputs.force_live }}
+          ALLOW_LIVE: ${{ inputs.allow_live }}
+          ALLOWLIVE: ${{ inputs.allowLive }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}
