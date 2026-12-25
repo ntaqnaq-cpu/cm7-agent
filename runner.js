@@ -8,6 +8,7 @@ const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
 const TARGET_URL = process.env.TARGET_URL || 'https://example.com';
 const INSTRUCTION = (process.env.INSTRUCTION || '').trim();
+const SEND_IMAGE = String(process.env.SEND_IMAGE || '').toLowerCase() === 'true';
 const WATCH = String(process.env.WATCH || '').toLowerCase() === 'true';
 const INTERVAL = Math.max(30, parseInt(process.env.INTERVAL || '300', 10) || 300);
 const MAX_CHECKS = Math.max(1, parseInt(process.env.MAX_CHECKS || '6', 10) || 6);
@@ -61,6 +62,40 @@ async function sendPhoto(caption) {
   return data.result;
 }
 
+function summaryFor(title, url, lines) {
+  const body = lines.join(' ').replace(/\s+/g, ' ').trim();
+  const short = body.length > 400 ? body.slice(0, 397) + '...' : body;
+  const parts = ['📄 ملخص الصفحة'];
+  parts.push('العنوان: ' + (title || '(بدون عنوان)'));
+  parts.push('الرابط: ' + url);
+  if (INSTRUCTION) parts.push('التعليمات: ' + INSTRUCTION);
+  if (short) parts.push('', short);
+  return parts.join('\n');
+}
+
+async function sendMessage(text) {
+  const form = new FormData();
+  form.append('chat_id', CHAT_ID);
+  form.append('text', text);
+  form.append('disable_web_page_preview', 'true');
+  const res = await fetch(api('sendMessage'), { method: 'POST', body: form });
+  const data = await res.json();
+  if (!data.ok) {
+    console.log('sendMessage error: ' + JSON.stringify(data));
+    throw new Error('Telegram sendMessage failed');
+  }
+  console.log('sendMessage ok message_id=' + data.result.message_id + ' chat=' + data.result.chat.id);
+  return data.result;
+}
+
+async function deliver(title, lines) {
+  if (SEND_IMAGE) {
+    await sendPhoto(captionFor(title, TARGET_URL, lines));
+  } else {
+    await sendMessage(summaryFor(title, TARGET_URL, lines));
+  }
+}
+
 async function capture(page) {
   await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
     console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
@@ -70,14 +105,14 @@ async function capture(page) {
   const title = await page.title();
   const text = await page.evaluate(() => (document.body ? document.body.innerText : ''));
   const lines = text.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 6);
-  await page.screenshot({ path: SHOT, fullPage: true });
+  if (SEND_IMAGE) await page.screenshot({ path: SHOT, fullPage: true });
   const hash = crypto.createHash('sha256').update(title + '\u0000' + text).digest('hex');
   console.log('captured title="' + title + '" lines=' + lines.length + ' hash=' + hash.slice(0, 12));
   return { title, lines, hash };
 }
 
 (async () => {
-  console.log('run for ' + TARGET_URL + (WATCH ? ' (watch mode)' : ''));
+  console.log('run for ' + TARGET_URL + (WATCH ? ' (watch mode)' : '') + ' send_image=' + SEND_IMAGE);
   const chat = await getChat();
   if (!chat.ok) {
     console.error('Chat id does not resolve for this bot; not sending anything.');
@@ -90,7 +125,7 @@ async function capture(page) {
 
   try {
     const first = await capture(page);
-    await sendPhoto(captionFor(first.title, TARGET_URL, first.lines));
+    await deliver(first.title, first.lines);
 
     if (WATCH) {
       let lastHash = first.hash;
@@ -100,7 +135,7 @@ async function capture(page) {
         const next = await capture(page);
         if (next.hash !== lastHash) {
           lastHash = next.hash;
-          await sendPhoto(captionFor(next.title, TARGET_URL, next.lines));
+          await deliver(next.title, next.lines);
           console.log('watch: change detected, sent update');
         } else {
           console.log('watch: no change');

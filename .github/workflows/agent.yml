@@ -11,6 +11,11 @@ on:
         description: 'What this run is for (shown in the Telegram caption)'
         required: false
         default: ''
+      send_image:
+        description: 'Send the full-page screenshot as a photo (otherwise only a short Arabic text summary is sent)'
+        type: boolean
+        required: false
+        default: false
       watch:
         description: 'Watch mode: re-check the page and send only when it changes'
         type: boolean
@@ -53,6 +58,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TARGET_URL: ${{ inputs.url }}
           INSTRUCTION: ${{ inputs.instruction }}
+          SEND_IMAGE: ${{ inputs.send_image }}
           WATCH: ${{ inputs.watch }}
           INTERVAL: ${{ inputs.interval }}
           MAX_CHECKS: ${{ inputs.max_checks }}
