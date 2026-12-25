@@ -1,0 +1,59 @@
+name: Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Page URL to open'
+        required: true
+        default: 'https://example.com'
+      instruction:
+        description: 'What this run is for (shown in the Telegram caption)'
+        required: false
+        default: ''
+      watch:
+        description: 'Watch mode: re-check the page and send only when it changes'
+        type: boolean
+        required: false
+        default: false
+      interval:
+        description: 'Seconds between checks in watch mode'
+        required: false
+        default: '300'
+      max_checks:
+        description: 'How many checks to do in watch mode'
+        required: false
+        default: '6'
+
+permissions:
+  contents: read
+
+jobs:
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm init -y > /dev/null 2>&1 || true
+          npm install playwright@1.49.1 --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run agent
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TARGET_URL: ${{ inputs.url }}
+          INSTRUCTION: ${{ inputs.instruction }}
+          WATCH: ${{ inputs.watch }}
+          INTERVAL: ${{ inputs.interval }}
+          MAX_CHECKS: ${{ inputs.max_checks }}
+        run: node runner.js
