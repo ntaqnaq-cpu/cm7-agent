@@ -23,6 +23,14 @@ on:
         description: 'Login task only: key for the CRED_<SITE>_USER and CRED_<SITE>_PASS secrets, e.g. TIKTOK. Refused on the public repo'
         required: false
         default: ''
+      cred_user:
+        description: 'Login task only: identifier for this run, overrides CRED_<SITE>_USER. Private repo only'
+        required: false
+        default: ''
+      cred_pass:
+        description: 'Login task only: password for this run, overrides CRED_<SITE>_PASS. Private repo only'
+        required: false
+        default: ''
       session:
         description: 'Name of a repository secret holding a base64 Playwright storageState (e.g. SESSION_EXAMPLE). Empty = no saved session'
         required: false
@@ -77,8 +85,10 @@ jobs:
           TASK_ARGS: ${{ inputs.task_args }}
           INSTRUCTION: ${{ inputs.instruction }}
           CRED_SITE: ${{ inputs.cred_site }}
-          CRED_USER: ${{ secrets[format('CRED_{0}_USER', inputs.cred_site)] }}
-          CRED_PASS: ${{ secrets[format('CRED_{0}_PASS', inputs.cred_site)] }}
+          CRED_USER_SECRET: ${{ secrets[format('CRED_{0}_USER', inputs.cred_site)] }}
+          CRED_PASS_SECRET: ${{ secrets[format('CRED_{0}_PASS', inputs.cred_site)] }}
+          CRED_USER_INPUT: ${{ inputs.cred_user }}
+          CRED_PASS_INPUT: ${{ inputs.cred_pass }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}

@@ -35,12 +35,14 @@ Every task reads the live page with CSS selectors or `page.evaluate`; nothing is
 
 ## login (private repo only)
 
-`task: login` with `cred_site: TIKTOK` signs in with the repository secrets `CRED_TIKTOK_USER` and `CRED_TIKTOK_PASS`:
+`task: login` signs in with either the dispatch inputs `cred_user` / `cred_pass`, or the repository secrets `CRED_<SITE>_USER` / `CRED_<SITE>_PASS` named by `cred_site: TIKTOK`. Dispatch inputs win when both are present, so the bot can pass one user's credentials for one run without storing them in the repo:
 
 - it fills the identifier and password fields (common selectors first, then the site's own ids), submits once, waits, and reports one of: `✅ تم الدخول`, `🔒 كابتشا`, `🔒 رمز تحقق مطلوب`, `❌ بيانات غلط`, or `❌ نتيجة غير معروفة` with the visible error text and the final URL;
 - it never tries a second password, and retries the same submit at most once;
 - it refuses to run outside `ntaqnaq-cpu/cm7-agent-private`, because dispatch inputs and logs of the public repo are public;
-- the credential values are masked everywhere: every message, caption and log line passes through a masker that knows the two values literally, on top of the pattern-based masking.
+- the credential values are masked everywhere: every message, caption and log line passes through a masker that knows the values literally (dispatch inputs and repo secrets alike), on top of the pattern-based masking.
+
+Credentials in dispatch inputs are only safe on the private repo: on a public repository the event payload is public. The login task refuses to run there at all, and you should never send credentials to it.
 
 A login does not survive the run: the browser is thrown away. For day-to-day use, log in once by hand, capture the session and store it as `SESSION_<SITE>` (below), so later runs start logged in without credentials at all.
 

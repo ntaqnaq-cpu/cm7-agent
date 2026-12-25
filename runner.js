@@ -19,12 +19,19 @@ const MAX_CHECKS = Math.max(1, parseInt(process.env.MAX_CHECKS || '6', 10) || 6)
 const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
 const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
 const CRED_SITE = (process.env.CRED_SITE || '').trim();
-const CRED_USER = process.env.CRED_USER || '';
-const CRED_PASS = process.env.CRED_PASS || '';
+const CRED_USER_SECRET = process.env.CRED_USER_SECRET || '';
+const CRED_PASS_SECRET = process.env.CRED_PASS_SECRET || '';
+const CRED_USER_INPUT = process.env.CRED_USER_INPUT || '';
+const CRED_PASS_INPUT = process.env.CRED_PASS_INPUT || '';
+// dispatch inputs win over repo secrets when both are present
+const CRED_USER = CRED_USER_INPUT || CRED_USER_SECRET;
+const CRED_PASS = CRED_PASS_INPUT || CRED_PASS_SECRET;
 const REPO = process.env.GITHUB_REPOSITORY || '';
 const LOGIN_ALLOWED_REPO = 'ntaqnaq-cpu/cm7-agent-private';
 // values that must never appear in any log line or message
-const RUNTIME_SECRETS = [CRED_USER, CRED_PASS].filter((v) => v && v.length >= 3);
+const RUNTIME_SECRETS = [CRED_USER, CRED_PASS, CRED_USER_INPUT, CRED_PASS_INPUT, CRED_USER_SECRET, CRED_PASS_SECRET]
+  .filter((v) => v && v.length >= 3)
+  .filter((v, i, a) => a.indexOf(v) === i);
 const SHOT = 'screenshot.png';
 const DOWNLOAD_DIR = 'downloads';
 const MAX_MESSAGE = 3900;
@@ -283,11 +290,11 @@ async function taskLogin(page) {
   const site = CRED_SITE || '<SITE>';
   if (!CRED_USER || !CRED_PASS) {
     return {
-      body: '⚠️ لا توجد بيانات دخول محفوظة لـ ' + site + '.\nأضف السريْن CRED_' + site + '_USER و CRED_' + site + '_PASS في إعدادات المستودع الخاص.',
+      body: '⚠️ لا توجد بيانات دخول لـ ' + site + '.\nمرّر cred_user و cred_pass مع التشغيل، أو أضف السريْن CRED_' + site + '_USER و CRED_' + site + '_PASS في إعدادات المستودع الخاص.',
       title: await page.title(),
     };
   }
-  console.log('login: credentials present user=yes pass=yes site=' + site);
+  console.log('login: credentials present user=yes pass=yes site=' + site + ' source=' + (CRED_USER_INPUT || CRED_PASS_INPUT ? 'dispatch-input' : 'repo-secret'));
 
   const ident = await firstVisible(page, IDENT_SELECTORS);
   if (!ident) return { body: '(لم أجد حقل اسم المستخدم أو البريد في الصفحة)', title: await page.title() };
@@ -565,7 +572,7 @@ async function deliver(result, task, page) {
   }
 
   if (TASK === 'login' && REPO !== LOGIN_ALLOWED_REPO) {
-    await sendMessage('🔒 مهمة الدخول تعمل في المستودع الخاص فقط.\nهذا المستودع عام، ومدخلات التشغيل وسجلاته مرئية للجميع، لذلك لن أستخدم بيانات دخول هنا.');
+    await sendMessage('🔒 مهمة الدخول تعمل في المستودع الخاص فقط.\nهذا المستودع عام، ومدخلات التشغيل وسجلاته مرئية للجميع، لذلك لن أستخدم بيانات دخول هنا.\nلا ترسل بيانات دخول إلى هذا المستودع.');
     console.log('login task refused: repo ' + (REPO || '(unknown)') + ' is not the private repo');
     process.exit(1);
   }
