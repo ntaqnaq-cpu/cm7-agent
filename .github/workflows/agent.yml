@@ -61,7 +61,16 @@ jobs:
   agent:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # credential inputs live here, not on a step: step-level env is echoed into the log
+    env:
+      CRED_USER_INPUT: ${{ inputs.cred_user }}
+      CRED_PASS_INPUT: ${{ inputs.cred_pass }}
     steps:
+      - name: Mask credentials
+        run: |
+          if [ -n "$CRED_USER_INPUT" ]; then echo "::add-mask::$CRED_USER_INPUT"; fi
+          if [ -n "$CRED_PASS_INPUT" ]; then echo "::add-mask::$CRED_PASS_INPUT"; fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -87,8 +96,6 @@ jobs:
           CRED_SITE: ${{ inputs.cred_site }}
           CRED_USER_SECRET: ${{ secrets[format('CRED_{0}_USER', inputs.cred_site)] }}
           CRED_PASS_SECRET: ${{ secrets[format('CRED_{0}_PASS', inputs.cred_site)] }}
-          CRED_USER_INPUT: ${{ inputs.cred_user }}
-          CRED_PASS_INPUT: ${{ inputs.cred_pass }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}
