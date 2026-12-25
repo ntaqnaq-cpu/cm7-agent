@@ -55,7 +55,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip',
 ];
 
 let TASK_ARGS = {};
@@ -205,6 +205,49 @@ async function sendDocument(filePath, caption) {
     throw new Error('Telegram sendDocument failed');
   }
   console.log('sendDocument ok message_id=' + data.result.message_id);
+  return data.result;
+}
+
+async function sendVideo(filePath, caption) {
+  const { text, count } = maskSecrets(caption || '');
+  let body = text.length > 1000 ? text.slice(0, 997) + '...' : text;
+  if (count) body += '\n🔒 تم حجب ' + count + ' قيمة.';
+  const form = new FormData();
+  form.append('chat_id', CHAT_ID);
+  if (body) form.append('caption', body);
+  form.append('supports_streaming', 'true');
+  const buf = fs.readFileSync(filePath);
+  form.append('video', new Blob([buf], { type: 'video/mp4' }), path.basename(filePath));
+  const data = await tgPost('sendVideo', form);
+  if (!data.ok) {
+    console.log('sendVideo error: ' + JSON.stringify(data));
+    throw new Error('Telegram sendVideo failed');
+  }
+  console.log('sendVideo ok message_id=' + data.result.message_id);
+  return data.result;
+}
+
+async function sendMediaGroup(files, caption) {
+  const { text, count } = maskSecrets(caption || '');
+  let body = text.length > 900 ? text.slice(0, 897) + '...' : text;
+  if (count) body += '\n🔒 تم حجب ' + count + ' قيمة.';
+  const form = new FormData();
+  form.append('chat_id', CHAT_ID);
+  const media = files.map((f, i) => ({
+    type: 'photo',
+    media: 'attach://file' + i,
+    ...(i === 0 && body ? { caption: body } : {}),
+  }));
+  form.append('media', JSON.stringify(media));
+  files.forEach((f, i) => {
+    form.append('file' + i, new Blob([fs.readFileSync(f)], { type: 'image/png' }), path.basename(f));
+  });
+  const data = await tgPost('sendMediaGroup', form);
+  if (!data.ok) {
+    console.log('sendMediaGroup error: ' + JSON.stringify(data));
+    throw new Error('Telegram sendMediaGroup failed');
+  }
+  console.log('sendMediaGroup ok count=' + files.length);
   return data.result;
 }
 
@@ -517,6 +560,13 @@ async function runTask(page, name, args) {
 
     case 'login': {
       return taskLogin(page);
+    }
+
+    case 'clip': {
+      return {
+        body: '🎬 مهمة clip جاهزة في الهيكل لكن واجهة Agnes لم تُربط بعد.\nأرسل عقد الواجهة (العنوان، المفتاح، جسم الطلب، شكل الاستجابة والاستعلام) وسأربطها فورًا.',
+        title: await page.title(),
+      };
     }
 
     case 'download_file': {
