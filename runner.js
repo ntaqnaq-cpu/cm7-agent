@@ -543,17 +543,8 @@ async function taskTts(args) {
 }
 
 function docExtract(filePath) {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.pdf') {
-    return runCmd('python3', ['-c', 'import sys,pypdf;r=pypdf.PdfReader(sys.argv[1]);print("\n".join((p.extract_text() or "") for p in r.pages))', filePath]);
-  }
-  if (ext === '.docx') {
-    return runCmd('python3', ['-c', 'import sys,docx;d=docx.Document(sys.argv[1]);print("\n".join(p.text for p in d.paragraphs))', filePath]);
-  }
-  if (ext === '.xlsx' || ext === '.xlsm') {
-    return runCmd('python3', ['-c', 'import sys,openpyxl;wb=openpyxl.load_workbook(sys.argv[1],data_only=True);[print("\t".join("" if c is None else str(c) for c in row)) for ws in wb for row in ws.iter_rows(values_only=True)]', filePath]);
-  }
-  return fs.readFileSync(filePath, 'utf8');
+  const script = path.join(__dirname, 'tools', 'doc_extract.py');
+  return runCmd('python3', [script, filePath]);
 }
 
 async function taskDocRead(args) {
@@ -582,7 +573,14 @@ async function taskConvert(args) {
   const f = await downloadUrl(url, 'conv-' + Date.now() + '-' + name.replace(/[^\w.\-]+/g, '_'));
   const out = path.join(DOWNLOAD_DIR, 'converted-' + Date.now() + '.' + to);
   const t0 = Date.now();
-  runCmd('ffmpeg', ['-y', '-i', f.path, out], 300000);
+  try {
+    runCmd('ffmpeg', ['-y', '-i', f.path, out], 300000);
+  } catch (e) {
+    const msg = (e && e.message ? e.message : String(e)).split('\n').slice(-3).join(' ').slice(0, 200);
+    log('convert: ffmpeg failed: ' + msg);
+    return { body: '❌ تعذّر التحويل إلى ' + to + '\n' + name, title: '' };
+  }
+  if (!fs.existsSync(out)) return { body: '❌ لم يُنتج التحويل ملفًا: ' + name, title: '' };
   const size = fs.statSync(out).size;
   log('convert: ' + name + ' -> ' + to + ' (' + size + ' bytes, ' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');
   const body = '🔄 ' + name + ' → ' + to + '\n' + Math.round(size / 1024) + ' KB';
