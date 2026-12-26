@@ -145,7 +145,19 @@ jobs:
           godot --headless --path . --export-release "Web" build/index.html 2>&1 | tail -3
           ls build | head -8
           echo "--- blender proof ---"
-          blender --background --python-expr "import bpy; bpy.ops.mesh.primitive_cube_add(); bpy.ops.export_scene.gltf(filepath='/tmp/gdtest/cube.gltf')" 2>&1 | tail -3
+          cat > /tmp/proof.py <<'PYEOF'
+          import bpy, os, addon_utils, traceback
+          out = "/tmp/gdtest/cube.gltf"
+          try:
+              addon_utils.enable("io_scene_gltf2", default_set=True)
+              bpy.ops.wm.read_factory_settings(use_empty=True)
+              bpy.ops.mesh.primitive_cube_add()
+              bpy.ops.export_scene.gltf(filepath=out, export_format="GLTF_SEPARATE")
+          except Exception:
+              traceback.print_exc()
+          print("GLTF_EXISTS", os.path.exists(out), os.path.getsize(out) if os.path.exists(out) else 0)
+          PYEOF
+          blender --background --python /tmp/proof.py 2>&1 | grep -E "GLTF_EXISTS|Error|Traceback|glTF" || true
           ls -la /tmp/gdtest/cube.gltf
 
       - name: Install Playwright and Chromium
