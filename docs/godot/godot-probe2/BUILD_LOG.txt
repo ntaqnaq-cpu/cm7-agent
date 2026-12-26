@@ -1,0 +1,19 @@
+godot_build godot-probe2
+config: {"id":"godot-probe2","title":"سباق المدينة","subtitle":"نسخة ثانية","mode":"race","player":"car","world":"city","rivals":4,"laps":2,"level_goal_m":600,"speed":1,"car_color":"#ff3355","accent":"#5ad1ff","time_of_day":"day"}
+steps: font 585KB | version 0.0s | import 3.1s | export 3.3s | zip 0.1s
+export output tail: Godot Engine v4.3.stable.official.77dcf97d8 - https://godotengine.org
+
+savepack: begin: Packing steps: 102
+	savepack: step 2: Storing File: res://.godot/imported/Cairo-Regular.ttf-41af9c3a5c3be94a1f380a2d9c6c4a7e.fontdata
+	savepack: step 2: Storing File: res://fonts/Cairo-Regular.ttf.import
+	savepack: step 27: Storing File: res://config.json
+	savepack: step 52: Storing File: res://game.gdc
+	savepack: step 77: Storing File: res://.godot/exported/133200997/export-3070c538c03ee49b7677ff960a3f5195-main.scn
+	savepack: step 77: Storing File: res://game.gd.remap
+	savepack: step 77: Storing File: res://main.tscn.remap
+	savepack: step 77: Storing File: res://.godot/global_script_class_cache.cfg
+	savepack: step 77: Storing File: res://.godot/uid_cache.bin
+	savepack: step 77: Storing File: res://project.binary
+savepack: end
+
+files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4857, index.icon.png 5678, index.js 331495, index.pck 373232, index.png 21443, index.wasm 35376909
