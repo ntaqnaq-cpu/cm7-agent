@@ -69,7 +69,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove',
 ];
 
 let TASK_ARGS = {};
@@ -486,6 +486,160 @@ async function taskLogin(page) {
 }
 
 
+
+
+/* ------------------------------------------------------------------ */
+/* media helpers: download, run, tts, docs, convert, zip, upscale      */
+/* ------------------------------------------------------------------ */
+
+async function downloadUrl(url, filename) {
+  const res = await fetch(url, { headers: { 'User-Agent': 'cm7-agent/1.0' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' for ' + url);
+  const buf = Buffer.from(await res.arrayBuffer());
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const out = path.join(DOWNLOAD_DIR, filename);
+  fs.writeFileSync(out, buf);
+  return { path: out, size: buf.length, type: String(res.headers.get('content-type') || '') };
+}
+
+function runCmd(cmd, args, timeoutMs) {
+  return execFileSync(cmd, args, { encoding: 'utf8', timeout: timeoutMs || 180000, maxBuffer: 32 * 1024 * 1024 });
+}
+
+async function sendVoiceFile(filePath, caption) {
+  const { text, count } = maskSecrets(caption || '');
+  let body = text.length > 900 ? text.slice(0, 897) + '...' : text;
+  if (count) body += '\n🔒 تم حجب ' + count + ' قيمة.';
+  const form = new FormData();
+  form.append('chat_id', CHAT_ID);
+  if (body) form.append('caption', body);
+  const buf = fs.readFileSync(filePath);
+  form.append('voice', new Blob([buf], { type: 'audio/mpeg' }), path.basename(filePath));
+  let data = await tgPost('sendVoice', form);
+  if (!data.ok) {
+    log('sendVoice failed, trying sendAudio');
+    const f2 = new FormData();
+    f2.append('chat_id', CHAT_ID);
+    if (body) f2.append('caption', body);
+    f2.append('audio', new Blob([buf], { type: 'audio/mpeg' }), path.basename(filePath));
+    data = await tgPost('sendAudio', f2);
+  }
+  if (!data.ok) throw new Error('Telegram voice send failed');
+  console.log('sendVoice ok message_id=' + data.result.message_id);
+  return data.result;
+}
+
+async function taskTts(args) {
+  const text = String(args.text || INSTRUCTION || '').trim();
+  if (!text) return { body: '(مهمة tts تحتاج {"text":"..."} أو تعليمات)', title: '' };
+  const voice = String(args.voice || 'ar-EG-SalmaNeural');
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const out = path.join(DOWNLOAD_DIR, 'tts-' + Date.now() + '.mp3');
+  const t0 = Date.now();
+  runCmd('edge-tts', ['--voice', voice, '--text', text, '--write-media', out], 180000);
+  const size = fs.statSync(out).size;
+  log('tts: ' + voice + ' ' + size + ' bytes in ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
+  return { body: text.slice(0, 200), voice: out, title: '' };
+}
+
+function docExtract(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.pdf') {
+    return runCmd('python3', ['-c', 'import sys,pypdf;r=pypdf.PdfReader(sys.argv[1]);print("\n".join((p.extract_text() or "") for p in r.pages))', filePath]);
+  }
+  if (ext === '.docx') {
+    return runCmd('python3', ['-c', 'import sys,docx;d=docx.Document(sys.argv[1]);print("\n".join(p.text for p in d.paragraphs))', filePath]);
+  }
+  if (ext === '.xlsx' || ext === '.xlsm') {
+    return runCmd('python3', ['-c', 'import sys,openpyxl;wb=openpyxl.load_workbook(sys.argv[1],data_only=True);[print("\t".join("" if c is None else str(c) for c in row)) for ws in wb for row in ws.iter_rows(values_only=True)]', filePath]);
+  }
+  return fs.readFileSync(filePath, 'utf8');
+}
+
+async function taskDocRead(args) {
+  const url = String(args.url || args.path || '').trim();
+  if (!url) return { body: '(مهمة doc_read تحتاج {"url":"..."})', title: '' };
+  const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'doc.bin').replace(/[^\w.\-]+/g, '_');
+  const f = await downloadUrl(url, 'doc-' + Date.now() + '-' + name);
+  let text = '';
+  try {
+    text = docExtract(f.path);
+  } catch (e) {
+    log('doc_read: extraction failed: ' + (e && e.message ? e.message : e));
+    return { body: '❌ تعذّر استخراج النص من ' + name, title: '' };
+  }
+  const cap = parseInt(args.max_chars || 3500, 10) || 3500;
+  const clipped = text.length > cap ? text.slice(0, cap) + '\n... (' + text.length + ' حرفًا إجمالًا)' : text;
+  log('doc_read: ' + name + ' -> ' + text.length + ' chars, ' + f.size + ' bytes');
+  return { body: '📄 ' + name + '\n\n' + clipped, title: '' };
+}
+
+async function taskConvert(args) {
+  const url = String(args.url || '').trim();
+  const to = String(args.to || '').replace(/^\./, '').toLowerCase();
+  if (!url || !to) return { body: '(مهمة convert تحتاج {"url":"...","to":"png|jpg|mp3|mp4|wav|ogg"})', title: '' };
+  const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'in.bin');
+  const f = await downloadUrl(url, 'conv-' + Date.now() + '-' + name.replace(/[^\w.\-]+/g, '_'));
+  const out = path.join(DOWNLOAD_DIR, 'converted-' + Date.now() + '.' + to);
+  const t0 = Date.now();
+  runCmd('ffmpeg', ['-y', '-i', f.path, out], 300000);
+  const size = fs.statSync(out).size;
+  log('convert: ' + name + ' -> ' + to + ' (' + size + ' bytes, ' + ((Date.now() - t0) / 1000).toFixed(1) + 's)');
+  const body = '🔄 ' + name + ' → ' + to + '\n' + Math.round(size / 1024) + ' KB';
+  if (['png', 'jpg', 'jpeg', 'webp'].includes(to)) return { body, photo: out, title: '' };
+  if (['mp4', 'webm', 'mov'].includes(to)) return { body, video: out, title: '' };
+  if (['mp3', 'ogg', 'wav', 'm4a'].includes(to)) return { body, voice: out, title: '' };
+  return { body, document: out, title: '' };
+}
+
+async function taskCompress(args) {
+  const urls = Array.isArray(args.urls) ? args.urls : (args.url ? [args.url] : []);
+  if (!urls.length) return { body: '(مهمة compress تحتاج {"urls":["...","..."]})', title: '' };
+  const files = [];
+  for (const u of urls) {
+    const name = decodeURIComponent(String(u).split('?')[0].split('/').pop() || 'file').replace(/[^\w.\-]+/g, '_');
+    const f = await downloadUrl(u, 'zip-' + Date.now() + '-' + name);
+    files.push(f.path);
+  }
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const out = path.join(DOWNLOAD_DIR, 'archive-' + Date.now() + '.zip');
+  runCmd('python3', ['-c', 'import sys,zipfile,os;z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED);[z.write(p,os.path.basename(p)) for p in sys.argv[2:]];z.close()', out].concat(files));
+  const size = fs.statSync(out).size;
+  log('compress: ' + files.length + ' files -> ' + size + ' bytes');
+  return { body: '🗜️ ' + files.length + ' ملفًا\n' + Math.round(size / 1024) + ' KB', document: out, title: '' };
+}
+
+async function taskUpscale(args) {
+  const url = String(args.url || '').trim();
+  const factor = String(args.factor || '2') === '4' ? 4 : 2;
+  if (!url) return { body: '(مهمة upscale تحتاج {"url":"..."})', title: '' };
+  const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'img.jpg');
+  const f = await downloadUrl(url, 'up-' + Date.now() + '-' + name.replace(/[^\w.\-]+/g, '_'));
+  const out = path.join(DOWNLOAD_DIR, 'upscaled-' + Date.now() + '.png');
+  const t0 = Date.now();
+  runCmd('ffmpeg', ['-y', '-i', f.path, '-vf', 'scale=iw*' + factor + ':ih*' + factor + ':flags=lanczos,unsharp=5:5:0.8:3:3:0.4', out], 300000);
+  const size = fs.statSync(out).size;
+  log('upscale: x' + factor + ' lanczos+unsharp, ' + size + ' bytes, ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
+  return { body: '🖼️ تكبير ×' + factor + ' (lanczos، وليس ذكاءً اصطناعيًا)\n' + Math.round(size / 1024) + ' KB', photo: out, title: '' };
+}
+
+async function taskBgRemove(args) {
+  const url = String(args.url || '').trim();
+  if (!url) return { body: '(مهمة bgremove تحتاج {"url":"..."})', title: '' };
+  const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'img.jpg');
+  const f = await downloadUrl(url, 'bg-' + Date.now() + '-' + name.replace(/[^\w.\-]+/g, '_'));
+  const out = path.join(DOWNLOAD_DIR, 'nobg-' + Date.now() + '.png');
+  try {
+    runCmd('rembg', ['i', f.path, out], 300000);
+  } catch (e) {
+    const msg = (e && e.message ? e.message : String(e)).slice(0, 160);
+    log('bgremove: rembg failed: ' + msg);
+    return { body: '❌ تعذّر إزالة الخلفية: أداة rembg غير متاحة على الخادم.', title: '' };
+  }
+  const size = fs.statSync(out).size;
+  log('bgremove: ' + size + ' bytes');
+  return { body: '✂️ أُزيلت الخلفية\n' + Math.round(size / 1024) + ' KB', photo: out, title: '' };
+}
 
 /* ------------------------------------------------------------------ */
 /* imageweb: drive a real image site in the browser                    */
@@ -1008,6 +1162,30 @@ async function runTask(page, name, args) {
       return taskImageWeb(page, args);
     }
 
+    case 'tts': {
+      return taskTts(args);
+    }
+
+    case 'doc_read': {
+      return taskDocRead(args);
+    }
+
+    case 'convert': {
+      return taskConvert(args);
+    }
+
+    case 'compress': {
+      return taskCompress(args);
+    }
+
+    case 'upscale': {
+      return taskUpscale(args);
+    }
+
+    case 'bgremove': {
+      return taskBgRemove(args);
+    }
+
     case 'download_file': {
       fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
       const sel = args.selector || 'a[href]';
@@ -1094,7 +1272,9 @@ function headerFor(task, title) {
 async function deliver(result, task, page) {
   const head = headerFor(task, result.title);
   const body = head + '\n\n' + (result.body || '');
-  if (result.photo) {
+  if (result.voice) {
+    await sendVoiceFile(result.voice, body);
+  } else if (result.photo) {
     await sendPhotoFile(result.photo, body);
   } else if (result.video) {
     await sendVideo(result.video, body);
@@ -1163,7 +1343,7 @@ async function deliver(result, task, page) {
   const page = await context.newPage();
 
   try {
-    if (TASK !== 'clip' && TASK !== 'image' && TASK !== 'imageweb') {
+    if (!['clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove'].includes(TASK)) {
       await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
       console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });

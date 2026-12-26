@@ -8,7 +8,7 @@ on:
         required: true
         default: 'https://example.com'
       task:
-        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file | login | clip'
+        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file | login | clip | image | imageweb | tts | doc_read | convert | compress | upscale | bgremove'
         required: false
         default: 'summarise'
       instruction:
@@ -153,6 +153,8 @@ jobs:
           npm init -y > /dev/null 2>&1 || true
           npm install playwright@1.49.1 --no-audit --no-fund
           npx playwright install --with-deps chromium
+          pip install --quiet edge-tts pypdf python-docx openpyxl
+          pip install --quiet rembg onnxruntime 2>/dev/null || echo "rembg not installed (optional)"
           sudo apt-get update -qq > /dev/null 2>&1 || true
           sudo apt-get install -y ffmpeg fonts-noto-core > /dev/null 2>&1 || true
           ffmpeg -version | head -1
