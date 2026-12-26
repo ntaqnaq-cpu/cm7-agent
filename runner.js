@@ -69,7 +69,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb',
 ];
 
 let TASK_ARGS = {};
@@ -486,6 +486,135 @@ async function taskLogin(page) {
 }
 
 
+
+/* ------------------------------------------------------------------ */
+/* imageweb: drive a real image site in the browser                    */
+/* ------------------------------------------------------------------ */
+
+const IMAGE_SITES = {
+  perchance: {
+    url: 'https://perchance.org/ai-text-to-image-generator',
+    inputs: ['textarea#prompt', 'textarea[placeholder*="describe" i]', 'textarea', 'input[type="text"]'],
+    submits: ['button:has-text("generate")', 'button:has-text("Generate")', '#generateButton', 'button[type="submit"]', 'button'],
+  },
+  deepai: {
+    url: 'https://deepai.org/machine-learning-model/text2img',
+    inputs: ['#generate-textarea', 'textarea#generate-textarea', 'textarea'],
+    submits: ['#modelSubmitButton', '#generateButton', 'button:has-text("Generate")'],
+  },
+  craiyon: {
+    url: 'https://www.craiyon.com/',
+    inputs: ['textarea', 'input[placeholder*="describe" i]', 'input[type="text"]'],
+    submits: ['button:has-text("Draw")', 'button:has-text("Generate")', 'button[type="submit"]', 'button'],
+  },
+};
+
+async function imageSnapshot(page) {
+  return page.evaluate(() => Array.from(document.images)
+    .map((i) => ({ src: i.currentSrc || i.src, w: i.naturalWidth, h: i.naturalHeight }))
+    .filter((x) => x.src && x.w >= 256 && x.h >= 256 && !/logo|avatar|icon|loading/i.test(x.src)));
+}
+
+async function waitForGeneratedImage(page, timeoutMs, baseline) {
+  const deadline = Date.now() + timeoutMs;
+  let lastCount = -1;
+  const seen = new Set(baseline || []);
+  while (Date.now() < deadline) {
+    const imgs = (await imageSnapshot(page)).filter((x) => !seen.has(x.src));
+    if (imgs.length !== lastCount) {
+      log('imageweb: ' + imgs.length + ' new candidate image(s)');
+      lastCount = imgs.length;
+    }
+    if (imgs.length) return imgs.sort((a, b) => b.w * b.h - a.w * a.h)[0];
+    await page.waitForTimeout(3000);
+  }
+  return null;
+}
+
+async function taskImageWeb(page, args) {
+  const prompt = String(args.prompt || INSTRUCTION || '').trim();
+  if (!prompt) return { body: '(مهمة imageweb تحتاج {"prompt":"..."} أو تعليمات)', title: '' };
+  const siteName = String(args.site || 'deepai').toLowerCase();
+  const site = IMAGE_SITES[siteName];
+  if (!site) return { body: '(موقع غير معروف: ' + siteName + ')', title: '' };
+
+  log('imageweb: opening ' + siteName + ' (' + site.url + ')');
+  await page.goto(site.url, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
+    log('imageweb: load timeout, retrying domcontentloaded: ' + e.message);
+    await page.goto(site.url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  });
+  await page.waitForTimeout(3000);
+
+  const input = await firstVisible(page, site.inputs);
+  if (!input) {
+    log('imageweb: no prompt field found on ' + page.url());
+    return { body: '❌ لم أجد حقل الوصف في ' + siteName + ' (قد يطلب تسجيل دخول أو تحققًا).', title: await page.title() };
+  }
+  const baseline = (await imageSnapshot(page)).map((x) => x.src);
+  log('imageweb: ' + baseline.length + ' image(s) already on the page before submitting');
+  await input.loc.fill(prompt);
+  const btn = await firstVisible(page, site.submits);
+  if (btn) {
+    log('imageweb: submitting with ' + btn.sel);
+    await btn.loc.click({ timeout: 8000 }).catch(async () => { await input.loc.press('Enter'); });
+  } else {
+    log('imageweb: no submit button, pressing Enter');
+    await input.loc.press('Enter');
+  }
+
+  const started = Date.now();
+  const found = await waitForGeneratedImage(page, parseInt(args.timeout_ms || 240000, 10) || 240000, baseline);
+  if (!found) {
+    log('imageweb: no image after ' + Math.round((Date.now() - started) / 1000) + 's on ' + page.url());
+    return { body: '❌ لم تظهر صورة من ' + siteName + ' خلال ' + Math.round((Date.now() - started) / 1000) + ' ثانية.\n' + prompt, title: await page.title() };
+  }
+  const secs = ((Date.now() - started) / 1000).toFixed(1);
+  log('imageweb: image ready in ' + secs + 's, ' + found.w + 'x' + found.h);
+
+  let b64 = '';
+  try {
+    b64 = await page.evaluate(async (src) => {
+      const r = await fetch(src);
+      const buf = new Uint8Array(await r.arrayBuffer());
+      let out = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < buf.length; i += chunk) out += String.fromCharCode.apply(null, buf.subarray(i, i + chunk));
+      return btoa(out);
+    }, found.src);
+  } catch (e) {
+    log('imageweb: could not read the image bytes: ' + (e && e.message ? e.message : e));
+  }
+  if (!b64) return { body: '❌ وُجدت الصورة لكن تعذّر تنزيلها.\n' + prompt, title: await page.title() };
+
+  let buf = Buffer.from(b64, 'base64');
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50;
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
+  const isWebp = buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP';
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  if (!isPng && !isJpeg && isWebp) {
+    const raw = path.join(DOWNLOAD_DIR, 'imageweb-' + Date.now() + '.webp');
+    fs.writeFileSync(raw, buf);
+    const conv = path.join(DOWNLOAD_DIR, 'imageweb-' + Date.now() + '.png');
+    try {
+      execFileSync('ffmpeg', ['-y', '-i', raw, conv], { stdio: 'ignore' });
+      buf = fs.readFileSync(conv);
+      log('imageweb: converted webp to png (' + buf.length + ' bytes)');
+    } catch (e) {
+      log('imageweb: webp conversion failed: ' + (e && e.message ? e.message : e));
+    }
+  }
+  const finalPng = buf[0] === 0x89 && buf[1] === 0x50;
+  const finalJpeg = buf[0] === 0xff && buf[1] === 0xd8;
+  if (!finalPng && !finalJpeg) {
+    log('imageweb: downloaded bytes are not a usable image (' + buf.length + ' bytes)');
+    return { body: '❌ الملف الذي وصل ليس صورة صالحة.\n' + prompt, title: await page.title() };
+  }
+  const out = path.join(DOWNLOAD_DIR, 'imageweb-' + Date.now() + (finalPng ? '.png' : '.jpg'));
+  fs.writeFileSync(out, buf);
+  log('imageweb: saved ' + out + ' (' + buf.length + ' bytes, ' + found.w + 'x' + found.h + ', ' + secs + 's, ' + siteName + ')');
+  return { body: args.caption || ('🎨 ' + prompt), photo: out, title: '' };
+}
+
 /* ------------------------------------------------------------------ */
 /* clip: Agnes video API                                               */
 /* ------------------------------------------------------------------ */
@@ -875,6 +1004,10 @@ async function runTask(page, name, args) {
       return taskImage(args);
     }
 
+    case 'imageweb': {
+      return taskImageWeb(page, args);
+    }
+
     case 'download_file': {
       fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
       const sel = args.selector || 'a[href]';
@@ -1030,7 +1163,7 @@ async function deliver(result, task, page) {
   const page = await context.newPage();
 
   try {
-    if (TASK !== 'clip' && TASK !== 'image') {
+    if (TASK !== 'clip' && TASK !== 'image' && TASK !== 'imageweb') {
       await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
       console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });

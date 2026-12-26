@@ -24,7 +24,7 @@ Between 23:00 and 09:00 Europe/Istanbul the runner refuses any run that would se
 
 ## Task names
 
-`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`, `clip`, `image`
+`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`, `clip`, `image`, `imageweb`
 
 `task_args` examples:
 
@@ -73,6 +73,12 @@ Without an `AGNES_API_KEY` secret the task says so and sends the album instead. 
 ## image (Pollinations)
 
 `task: image` with `{"prompt":"..."}` fetches `https://image.pollinations.ai/prompt/<encoded>?width=1024&height=1024&nologo=true&model=turbo&seed=<random>`, checks the response is really a JPEG or PNG (not HTML, not a 402), saves it and sends it with `sendPhoto` and the caption (default `🖼️ <prompt>`). A non-image answer logs the status, content type and the first line of the body, and the chat gets a short Arabic failure line.
+
+## imageweb (a real image site, driven in the browser)
+
+`task: imageweb` with `{"prompt":"...","site":"deepai"}` opens a free image generator, types the prompt, submits, waits for a new image to appear (anything already on the page is ignored), reads the bytes in-page, converts webp to png with ffmpeg when needed, and sends it with `sendPhoto`. `timeout_ms` defaults to 240000.
+
+Sites that were tested and do not work headlessly: perchance.org and craiyon.com both sit behind a Cloudflare challenge (Turnstile / "Attention Required"), bing.com/create and ideogram/playground need an account. deepai.org works without a login.
 
 ## Sessions (keeping a login between runs)
 
