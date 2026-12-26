@@ -557,7 +557,7 @@ function docExtract(filePath) {
 }
 
 async function taskDocRead(args) {
-  const url = String(args.url || args.path || '').trim();
+  const url = String(args.url || args.path || TARGET_URL || '').trim();
   if (!url) return { body: '(مهمة doc_read تحتاج {"url":"..."})', title: '' };
   const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'doc.bin').replace(/[^\w.\-]+/g, '_');
   const f = await downloadUrl(url, 'doc-' + Date.now() + '-' + name);
@@ -575,7 +575,7 @@ async function taskDocRead(args) {
 }
 
 async function taskConvert(args) {
-  const url = String(args.url || '').trim();
+  const url = String(args.url || TARGET_URL || '').trim();
   const to = String(args.to || '').replace(/^\./, '').toLowerCase();
   if (!url || !to) return { body: '(مهمة convert تحتاج {"url":"...","to":"png|jpg|mp3|mp4|wav|ogg"})', title: '' };
   const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'in.bin');
@@ -610,7 +610,7 @@ async function taskCompress(args) {
 }
 
 async function taskUpscale(args) {
-  const url = String(args.url || '').trim();
+  const url = String(args.url || TARGET_URL || '').trim();
   const factor = String(args.factor || '2') === '4' ? 4 : 2;
   if (!url) return { body: '(مهمة upscale تحتاج {"url":"..."})', title: '' };
   const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'img.jpg');
@@ -624,7 +624,7 @@ async function taskUpscale(args) {
 }
 
 async function taskBgRemove(args) {
-  const url = String(args.url || '').trim();
+  const url = String(args.url || TARGET_URL || '').trim();
   if (!url) return { body: '(مهمة bgremove تحتاج {"url":"..."})', title: '' };
   const name = decodeURIComponent(url.split('?')[0].split('/').pop() || 'img.jpg');
   const f = await downloadUrl(url, 'bg-' + Date.now() + '-' + name.replace(/[^\w.\-]+/g, '_'));
