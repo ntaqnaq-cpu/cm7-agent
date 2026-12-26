@@ -31,9 +31,16 @@ const DRY_RUN_REASON = DRY_RUN_REQUESTED
 // what actually reached Telegram this run, reported to the worker at the end
 const DELIVERY = { delivered: false, sent_kind: null, message_id: 0 };
 function noteDelivery(kind, result) {
+  // a dry run reports nothing sent: delivered false and sent_kind null
+  if (DRY_RUN) {
+    DELIVERY.delivered = false;
+    DELIVERY.sent_kind = null;
+    DELIVERY.message_id = 0;
+    return;
+  }
   DELIVERY.sent_kind = kind;
   DELIVERY.message_id = (result && result.message_id) || 0;
-  DELIVERY.delivered = !DRY_RUN && DELIVERY.message_id > 0;
+  DELIVERY.delivered = DELIVERY.message_id > 0;
 }
 const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
 const FORCE_LIVE = String(process.env.FORCE_LIVE || '').toLowerCase() === 'true';
