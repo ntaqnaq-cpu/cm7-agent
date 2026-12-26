@@ -145,7 +145,7 @@ jobs:
           godot --headless --path . --export-release "Web" build/index.html 2>&1 | tail -3
           ls build | head -8
           echo "--- blender proof ---"
-          blender --background --python tools/proof_blender.py 2>&1 | grep -E "GLTF_EXISTS|Error|Traceback|glTF" || true
+          blender --background --python "$GITHUB_WORKSPACE/tools/proof_blender.py" 2>&1 | grep -E "GLTF_EXISTS|Error|Traceback|glTF" || true
           ls -la /tmp/gdtest/cube.gltf
 
       - name: Install Playwright and Chromium
