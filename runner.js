@@ -24,10 +24,16 @@ const DRY_RUN_REQUESTED = String(process.env.DRY_RUN || '').toLowerCase() === 't
 const TEST_MODE = ['TEST_MODE', 'TEST', 'INPUT_TEST']
   .some((k) => String(process.env[k] || '').toLowerCase() === 'true');
 const CHAT_IS_REAL = /^-?\d{6,}$/.test(String(CHAT_ID || '').trim());
-const DRY_RUN = DRY_RUN_REQUESTED || TEST_MODE || !CHAT_IS_REAL;
+// no job id means the run cannot be attributed to a real request, so it stays dry
+const JOB_ID_MISSING = !String(process.env.JOB_ID || '').trim();
+const DRY_RUN = DRY_RUN_REQUESTED || TEST_MODE || !CHAT_IS_REAL || JOB_ID_MISSING;
 const DRY_RUN_REASON = DRY_RUN_REQUESTED
   ? 'dry_run requested'
-  : (TEST_MODE ? 'test flag on the dispatch' : (!CHAT_IS_REAL ? 'chat id "' + CHAT_ID + '" is not a real user chat' : ''));
+  : (TEST_MODE
+    ? 'test flag on the dispatch'
+    : (!CHAT_IS_REAL
+      ? 'chat id "' + CHAT_ID + '" is not a real user chat'
+      : 'no job_id on the dispatch, so this run is not a live request'));
 // what actually reached Telegram this run, reported to the worker at the end
 const DELIVERY = { delivered: false, sent_kind: null, message_id: 0 };
 function noteDelivery(kind, result) {
