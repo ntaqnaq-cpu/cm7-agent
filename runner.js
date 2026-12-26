@@ -327,6 +327,26 @@ async function firstVisible(page, selectors) {
   return null;
 }
 
+// some login pages show a QR / social panel first and reveal the email form on a click
+async function revealLoginFields(page) {
+  const candidates = [
+    'a[href*="phone-or-email"]',
+    '[data-e2e*="email"]',
+    'a:has-text("Use phone")', 'button:has-text("Use phone")',
+    'a:has-text("Use email")', 'button:has-text("Use email")',
+    'a:has-text("phone / email")', 'button:has-text("phone / email")',
+    'a:has-text("Log in with email")', 'button:has-text("Log in with email")',
+    'a:has-text("بريد")', 'button:has-text("بريد")',
+    'a:has-text("هاتف")', 'button:has-text("هاتف")',
+  ];
+  const el = await firstVisible(page, candidates);
+  if (!el) return false;
+  log('login: revealing the email/phone form via ' + el.sel);
+  await el.loc.click({ timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(2500);
+  return true;
+}
+
 async function loginSnapshot(page) {
   const url = page.url();
   const text = await pageText(page);
@@ -416,7 +436,11 @@ async function taskLogin(page) {
   }
   console.log('login: credentials present user=yes pass=yes site=' + site + ' source=' + (CRED_FETCH_URL ? 'fetch-endpoint' : 'repo-secret'));
 
-  const ident = await firstVisible(page, IDENT_SELECTORS);
+  let ident = await firstVisible(page, IDENT_SELECTORS);
+  if (!ident) {
+    const revealed = await revealLoginFields(page);
+    if (revealed) ident = await firstVisible(page, IDENT_SELECTORS);
+  }
   if (!ident) return { body: '(لم أجد حقل اسم المستخدم أو البريد في الصفحة)', title: await page.title() };
   const pass = await firstVisible(page, PASS_SELECTORS);
   if (!pass) return { body: '(لم أجد حقل كلمة المرور في الصفحة)', title: await page.title() };
