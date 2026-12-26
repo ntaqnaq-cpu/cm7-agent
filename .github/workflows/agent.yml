@@ -31,6 +31,11 @@ on:
         description: 'Login task only: token sent as the X-Run-Token header to cred_fetch_url'
         required: false
         default: ''
+      test_mode:
+        description: 'Test dispatch: never send anything to Telegram, even if dry_run is false'
+        type: boolean
+        required: false
+        default: false
       dry_run:
         description: 'Do everything but send nothing to Telegram (for tests)'
         type: boolean
@@ -173,6 +178,7 @@ jobs:
           RUNNER_FETCH_KEY: ${{ secrets.RUNNER_FETCH_KEY }}
           AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           DRY_RUN: ${{ inputs.dry_run }}
+          TEST_MODE: ${{ inputs.test_mode }}
           FORCE_LIVE: ${{ inputs.force_live }}
           ALLOW_LIVE: ${{ inputs.allow_live }}
           ALLOWLIVE: ${{ inputs.allowLive }}

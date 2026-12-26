@@ -17,7 +17,24 @@ const SESSION_STATE = (process.env.SESSION_STATE || '').trim();
 const WATCH = String(process.env.WATCH || '').toLowerCase() === 'true';
 const INTERVAL = Math.max(30, parseInt(process.env.INTERVAL || '300', 10) || 300);
 const MAX_CHECKS = Math.max(1, parseInt(process.env.MAX_CHECKS || '6', 10) || 6);
-const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
+const DRY_RUN_REQUESTED = String(process.env.DRY_RUN || '').toLowerCase() === 'true';
+// A run may only talk to a real user chat. A dispatch that marks itself a test,
+// or a chat id that is not a plausible numeric Telegram chat id, is forced to dry
+// run, so a stray test dispatch can never reach a person.
+const TEST_MODE = ['TEST_MODE', 'TEST', 'INPUT_TEST']
+  .some((k) => String(process.env[k] || '').toLowerCase() === 'true');
+const CHAT_IS_REAL = /^-?\d{6,}$/.test(String(CHAT_ID || '').trim());
+const DRY_RUN = DRY_RUN_REQUESTED || TEST_MODE || !CHAT_IS_REAL;
+const DRY_RUN_REASON = DRY_RUN_REQUESTED
+  ? 'dry_run requested'
+  : (TEST_MODE ? 'test flag on the dispatch' : (!CHAT_IS_REAL ? 'chat id "' + CHAT_ID + '" is not a real user chat' : ''));
+// what actually reached Telegram this run, reported to the worker at the end
+const DELIVERY = { delivered: false, sent_kind: null, message_id: 0 };
+function noteDelivery(kind, result) {
+  DELIVERY.sent_kind = kind;
+  DELIVERY.message_id = (result && result.message_id) || 0;
+  DELIVERY.delivered = !DRY_RUN && DELIVERY.message_id > 0;
+}
 const BROWSER_CHANNEL = (process.env.BROWSER_CHANNEL || '').trim();
 const FORCE_LIVE = String(process.env.FORCE_LIVE || '').toLowerCase() === 'true';
 // the worker sets this only inside its Telegram update handler, so a reply to a
@@ -183,6 +200,7 @@ async function sendMessage(text) {
     throw new Error('Telegram sendMessage failed');
   }
   console.log('sendMessage ok message_id=' + data.result.message_id);
+  noteDelivery('text', data.result);
   return data.result;
 }
 
@@ -202,6 +220,7 @@ async function sendPhotoFile(filePath, caption) {
     throw new Error('Telegram sendPhoto failed');
   }
   console.log('sendPhoto ok message_id=' + data.result.message_id);
+  noteDelivery('photo', data.result);
   return data.result;
 }
 
@@ -224,6 +243,7 @@ async function sendDocument(filePath, caption) {
     throw new Error('Telegram sendDocument failed');
   }
   console.log('sendDocument ok message_id=' + data.result.message_id);
+  noteDelivery('document', data.result);
   return data.result;
 }
 
@@ -243,6 +263,7 @@ async function sendVideo(filePath, caption) {
     throw new Error('Telegram sendVideo failed');
   }
   console.log('sendVideo ok message_id=' + data.result.message_id);
+  noteDelivery('video', data.result);
   return data.result;
 }
 
@@ -265,6 +286,7 @@ async function sendMediaGroup(files, captions) {
     console.log('sendMediaGroup error: ' + JSON.stringify(data));
     throw new Error('Telegram sendMediaGroup failed');
   }
+  noteDelivery('photo', Array.isArray(data.result) ? data.result[0] : data.result);
   console.log('sendMediaGroup ok count=' + files.length);
   return data.result;
 }
@@ -526,6 +548,7 @@ async function sendVoiceFile(filePath, caption) {
   }
   if (!data.ok) throw new Error('Telegram voice send failed');
   console.log('sendVoice ok message_id=' + data.result.message_id);
+  noteDelivery('voice', data.result);
   return data.result;
 }
 
@@ -1246,9 +1269,12 @@ async function reportJob(state) {
     const res = await fetch(JOB_DONE_URL, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-runner-key': RUNNER_FETCH_KEY },
-      body: JSON.stringify({ chat: CHAT_ID, id: JOB_ID, state }),
+      body: JSON.stringify({
+        chat: CHAT_ID, id: JOB_ID, state,
+        delivered: DELIVERY.delivered, sent_kind: DELIVERY.sent_kind, message_id: DELIVERY.message_id,
+      }),
     });
-    log('jobdone: HTTP ' + res.status + ' state=' + state);
+    log('jobdone: HTTP ' + res.status + ' state=' + state + ' delivered=' + DELIVERY.delivered + ' kind=' + (DELIVERY.sent_kind || 'null') + ' message_id=' + DELIVERY.message_id);
   } catch (e) {
     log('jobdone failed: ' + (e && e.message ? e.message : e));
   }
@@ -1297,7 +1323,7 @@ async function deliver(result, task, page) {
     await reportJob('failed');
     process.exit(1);
   }
-  console.log('run task=' + TASK + ' url=' + TARGET_URL + ' send_image=' + SEND_IMAGE + (WATCH ? ' watch' : '') + (DRY_RUN ? ' dry-run' : ''));
+  console.log('run task=' + TASK + ' url=' + TARGET_URL + ' send_image=' + SEND_IMAGE + (WATCH ? ' watch' : '') + (DRY_RUN ? ' dry-run (' + DRY_RUN_REASON + ')' : ' LIVE'));
   if (!TASK_NAMES.includes(TASK)) {
     await sendMessage('🤖 مهمة غير معروفة: ' + TASK + '\nالمهام المتاحة: ' + TASK_NAMES.join(', '));
     await reportJob('failed');
