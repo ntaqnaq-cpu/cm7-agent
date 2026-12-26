@@ -94,29 +94,47 @@ jobs:
         with:
           node-version: '20'
 
+      - name: Cache Godot and Blender
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/toolcache-godot
+            ~/toolcache-blender
+            ~/.local/share/godot/export_templates
+          key: tools-godot43-blender423-v1
+
       - name: Install Godot and Blender
         run: |
           set -e
           GODOT_VER=4.3
-          cd /tmp
-          echo "installing Godot ${GODOT_VER}"
-          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_linux.x86_64.zip"
-          unzip -q -o godot.zip
-          sudo mv "Godot_v${GODOT_VER}-stable_linux.x86_64" /usr/local/bin/godot
-          sudo chmod +x /usr/local/bin/godot
-          echo "installing export templates"
-          curl -fsSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_export_templates.tpz"
-          rm -rf /tmp/tpl && mkdir -p /tmp/tpl
-          unzip -q -o templates.tpz -d /tmp/tpl
-          mkdir -p ~/.local/share/godot/export_templates
-          rm -rf ~/.local/share/godot/export_templates/${GODOT_VER}.stable
-          mv /tmp/tpl/templates ~/.local/share/godot/export_templates/${GODOT_VER}.stable
-          ls ~/.local/share/godot/export_templates/${GODOT_VER}.stable | head -5
-          echo "installing Blender"
-          sudo apt-get install -y blender > /dev/null 2>&1 || true
+          BLENDER_VER=4.2.3
+          mkdir -p ~/toolcache-godot ~/toolcache-blender
+          if [ ! -x ~/toolcache-godot/godot ]; then
+            echo "downloading Godot ${GODOT_VER}"
+            curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_linux.x86_64.zip"
+            rm -rf /tmp/godotx && mkdir -p /tmp/godotx
+            unzip -q -o /tmp/godot.zip -d /tmp/godotx
+            mv /tmp/godotx/Godot_v${GODOT_VER}-stable_linux.x86_64 ~/toolcache-godot/godot
+            chmod +x ~/toolcache-godot/godot
+          fi
+          sudo ln -sf ~/toolcache-godot/godot /usr/local/bin/godot
+          if [ ! -d ~/.local/share/godot/export_templates/${GODOT_VER}.stable ]; then
+            echo "downloading export templates"
+            curl -fsSL -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VER}-stable/Godot_v${GODOT_VER}-stable_export_templates.tpz"
+            rm -rf /tmp/tpl && mkdir -p /tmp/tpl
+            unzip -q -o /tmp/templates.tpz -d /tmp/tpl
+            mkdir -p ~/.local/share/godot/export_templates
+            mv /tmp/tpl/templates ~/.local/share/godot/export_templates/${GODOT_VER}.stable
+          fi
+          if [ ! -x ~/toolcache-blender/blender-${BLENDER_VER}-linux-x64/blender ]; then
+            echo "downloading Blender ${BLENDER_VER}"
+            curl -fsSL -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender${BLENDER_VER%.*}/blender-${BLENDER_VER}-linux-x64.tar.xz"
+            tar -xJf /tmp/blender.tar.xz -C ~/toolcache-blender
+          fi
+          sudo ln -sf ~/toolcache-blender/blender-${BLENDER_VER}-linux-x64/blender /usr/local/bin/blender
           echo "--- versions ---"
           godot --version
-          blender --background --version 2>/dev/null | head -2
+          blender --background --version 2>&1 | head -2
           echo "--- headless export proof ---"
           rm -rf /tmp/gdtest && mkdir -p /tmp/gdtest && cd /tmp/gdtest
           printf 'config_version=5\n\n[application]\n\nconfig/name="T"\nrun/main_scene="res://main.tscn"\n' > project.godot
@@ -124,8 +142,11 @@ jobs:
           printf '[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\ninclude_filter=""\nexclude_filter=""\nexport_path="build/index.html"\n\n[preset.0.options]\n\ncustom_template/debug=""\ncustom_template/release=""\nvariant/extensions_support=false\n' > export_presets.cfg
           godot --headless --path . --import > /dev/null 2>&1 || true
           mkdir -p build
-          godot --headless --path . --export-release "Web" build/index.html 2>&1 | tail -5
-          ls -la build
+          godot --headless --path . --export-release "Web" build/index.html 2>&1 | tail -3
+          ls build | head -8
+          echo "--- blender proof ---"
+          blender --background --python-expr "import bpy; bpy.ops.mesh.primitive_cube_add(); bpy.ops.export_scene.gltf(filepath='/tmp/gdtest/cube.gltf')" 2>&1 | tail -3
+          ls -la /tmp/gdtest/cube.gltf
 
       - name: Install Playwright and Chromium
         run: |
