@@ -88,6 +88,1030 @@ const JOB_ID = (process.env.JOB_ID || '').trim();
 const JOB_DONE_URL = 'https://cm7-bashabot.kkvkkkkkkk100.workers.dev/jobdone';
 const KIT_URL = (process.env.KIT_URL || '').trim() || 'https://cm7-bashabot.kkvkkkkkkk100.workers.dev/v/kit-game3d';
 const PAGES_BASE = (process.env.PAGES_BASE || '').trim() || 'https://ntaqnaq-cpu.github.io/cm7-agent/games/';
+
+/* ------------------------------------------------------------------ */
+/* godot: a real project built from a JSON config, exported for the web */
+/* ------------------------------------------------------------------ */
+
+const GODOT_TPL_BASE = (process.env.GODOT_TPL_BASE || '').trim() || 'https://raw.githubusercontent.com/ntaqnaq-cpu/cm7-agent/main/tools/godot/';
+const GODOT_PAGES_BASE = (process.env.GODOT_PAGES_BASE || '').trim() || 'https://ntaqnaq-cpu.github.io/cm7-agent/godot/';
+
+const GODOT_PROJECT_GO = `config_version=5
+
+[application]
+
+config/name="__GAME_TITLE__"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1152
+window/size/viewport_height=648
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+anti_aliasing/quality/msaa_3d=0
+`;
+const GODOT_MAIN_TSCN = `[gd_scene load_steps=2 format=3 uid="uid://cm7godotmain01"]
+
+[ext_resource type="Script" path="res://game.gd" id="1_game"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_game")
+`;
+const GODOT_EXPORT_PRESETS = `[preset.0]
+
+name="Web"
+platform="Web"
+runnable=true
+advanced_options=false
+dedicated_server=false
+custom_features=""
+export_filter="all_resources"
+include_filter="*.json, *.ttf"
+exclude_filter=""
+export_path="build/index.html"
+encryption_include_filters=""
+encryption_exclude_filters=""
+encrypt_pck=false
+encrypt_directory=false
+script_export_mode=2
+
+[preset.0.options]
+
+custom_template/debug=""
+custom_template/release=""
+variant/extensions_support=false
+variant/thread_support=false
+vram_texture_compression/for_desktop=true
+vram_texture_compression/for_mobile=false
+html/export_icon=true
+html/custom_html_shell=""
+html/head_include=""
+html/canvas_resize_policy=2
+html/focus_canvas_on_start=true
+html/experimental_virtual_keyboard=false
+progressive_web_app/enabled=false
+`;
+const GODOT_GAME_GD = `extends Node3D
+
+# Config-driven 3D racer / runner. Everything is built at runtime from config.json.
+
+const DEFAULTS := {
+	"id": "game",
+	"title": "Street Racer",
+	"subtitle": "",
+	"mode": "race",
+	"player": "car",
+	"world": "city",
+	"rivals": 4,
+	"laps": 3,
+	"level_goal_m": 600,
+	"speed": 1.0,
+	"car_color": "#ff3355",
+	"accent": "#5ad1ff",
+	"time_of_day": "day"
+}
+
+var cfg := {}
+var rng := RandomNumberGenerator.new()
+
+var waypoints: Array[Vector3] = []
+var track_a := 92.0
+var track_b := 62.0
+
+var player: CharacterBody3D
+var car_root: Node3D
+var wheels: Array[Node3D] = []
+var cam: Camera3D
+var cam_mode := 0
+
+var speed := 0.0
+var max_speed := 34.0
+var is_runner := false
+
+var started := false
+var finished := false
+var race_time := 0.0
+var lap := 0
+var laps_total := 3
+var total_angle := 0.0
+var last_angle := 0.0
+var distance_run := 0.0
+var last_pos := Vector3.ZERO
+var goal_m := 600.0
+
+var rivals: Array[Dictionary] = []
+
+var ui: CanvasLayer
+var ui_root: Control
+var lbl_lap: Label
+var lbl_speed: Label
+var lbl_time: Label
+var lbl_pos: Label
+var lbl_msg: Label
+var overlay: Control
+var touch := {"left": false, "right": false, "accel": false, "brake": false}
+
+var _mat_cache := {}
+
+func _ready() -> void:
+	load_config()
+	rng.seed = 20261227
+	build_world()
+	build_player()
+	build_rivals()
+	build_hud()
+	print("GAME_READY mode=", cfg_str("mode", "race"), " player=", cfg_str("player", "car"), " world=", cfg_str("world", "city"), " rivals=", rivals.size())
+	if OS.get_environment("GAME_SELFTEST") == "1":
+		_selftest = true
+		start_game()
+
+# ---------- config ----------
+
+func _cfg(key: String, fallback):
+	if cfg.has(key) and cfg[key] != null:
+		return cfg[key]
+	return fallback
+
+func cfg_str(key: String, fallback: String) -> String:
+	return str(_cfg(key, fallback))
+
+func cfg_int(key: String, fallback: int) -> int:
+	var v = _cfg(key, fallback)
+	if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
+		return int(v)
+	return fallback
+
+func cfg_float(key: String, fallback: float) -> float:
+	var v = _cfg(key, fallback)
+	if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
+		return float(v)
+	return fallback
+
+func load_config() -> void:
+	var txt := ""
+	if FileAccess.file_exists("res://config.json"):
+		txt = FileAccess.get_file_as_string("res://config.json")
+	var parsed = null
+	if txt.strip_edges() != "":
+		parsed = JSON.parse_string(txt)
+	if typeof(parsed) == TYPE_DICTIONARY:
+		cfg = parsed
+		print("CONFIG_OK keys=", cfg.size())
+	else:
+		cfg = DEFAULTS.duplicate(true)
+		print("CONFIG_FALLBACK")
+	laps_total = max(1, cfg_int("laps", 3))
+	goal_m = max(50.0, cfg_float("level_goal_m", 600.0))
+	max_speed = 34.0 * clamp(cfg_float("speed", 1.0), 0.4, 2.0)
+	is_runner = cfg_str("player", "car") == "runner" or cfg_str("mode", "race") == "runner"
+	if is_runner:
+		max_speed = 9.5 * clamp(cfg_float("speed", 1.0), 0.5, 2.0)
+
+# ---------- helpers ----------
+
+func mat(color: Color, rough := 0.75, metal := 0.0) -> StandardMaterial3D:
+	var key := color.to_html(false) + "_" + str(rough) + "_" + str(metal)
+	if _mat_cache.has(key):
+		return _mat_cache[key]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.roughness = rough
+	m.metallic = metal
+	_mat_cache[key] = m
+	return m
+
+func add_box(parent: Node, pos: Vector3, size: Vector3, color: Color, yaw := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat(color)
+	mi.position = pos
+	mi.rotation.y = yaw
+	parent.add_child(mi)
+	return mi
+
+func add_solid_box(parent: Node, pos: Vector3, size: Vector3, color: Color, yaw := 0.0) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	body.position = pos
+	body.rotation.y = yaw
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = size
+	cs.shape = shape
+	body.add_child(cs)
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = mat(color)
+	body.add_child(mi)
+	parent.add_child(body)
+	return body
+
+# ---------- world ----------
+
+func build_world() -> void:
+	var night := cfg_str("time_of_day", "day") == "night"
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	if night:
+		env.background_color = Color(0.02, 0.03, 0.08)
+		env.ambient_light_color = Color(0.28, 0.32, 0.5)
+		env.ambient_light_energy = 1.1
+	else:
+		env.background_color = Color(0.52, 0.72, 0.95)
+		env.ambient_light_color = Color(0.85, 0.88, 0.95)
+		env.ambient_light_energy = 1.0
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-52, -38, 0)
+	sun.light_energy = 0.5 if night else 1.15
+	sun.light_color = Color(0.7, 0.78, 1.0) if night else Color(1.0, 0.97, 0.9)
+	sun.shadow_enabled = false
+	add_child(sun)
+
+	var ground := StaticBody3D.new()
+	var gcs := CollisionShape3D.new()
+	gcs.shape = WorldBoundaryShape3D.new()
+	ground.add_child(gcs)
+	add_child(ground)
+
+	var plane := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(2600, 2600)
+	plane.mesh = pm
+	var ground_color := Color(0.17, 0.19, 0.18)
+	if cfg_str("world", "city") == "terrain":
+		ground_color = Color(0.24, 0.34, 0.2)
+	plane.material_override = mat(ground_color, 0.95)
+	add_child(plane)
+
+	build_track()
+	if cfg_str("world", "city") == "terrain":
+		build_terrain()
+	else:
+		build_city()
+
+func _dist_to_track(p: Vector3) -> float:
+	var best := 1e9
+	var n := waypoints.size()
+	for i in range(n):
+		var a: Vector3 = waypoints[i]
+		var b: Vector3 = waypoints[(i + 1) % n]
+		var ab := Vector3(b.x - a.x, 0.0, b.z - a.z)
+		var ap := Vector3(p.x - a.x, 0.0, p.z - a.z)
+		var denom := ab.length_squared()
+		var t := 0.0
+		if denom > 0.0001:
+			t = clamp(ap.dot(ab) / denom, 0.0, 1.0)
+		var proj := Vector3(a.x + ab.x * t, 0.0, a.z + ab.z * t)
+		var d := Vector2(p.x - proj.x, p.z - proj.z).length()
+		if d < best:
+			best = d
+	return best
+
+func build_track() -> void:
+	var n := 48
+	waypoints.clear()
+	for i in range(n):
+		var t := TAU * float(i) / float(n)
+		var cx := cos(t)
+		var cz := sin(t)
+		var x: float = signf(cx) * pow(absf(cx), 0.62) * track_a
+		var z: float = signf(cz) * pow(absf(cz), 0.62) * track_b
+		waypoints.append(Vector3(x, 0.0, z))
+	var road := Node3D.new()
+	road.name = "Track"
+	add_child(road)
+	var road_mat := mat(Color(0.12, 0.12, 0.14), 0.92)
+	var line_mat := mat(Color(0.92, 0.92, 0.88), 0.6)
+	var curb_mat := mat(Color(0.85, 0.2, 0.2), 0.7)
+	for i in range(n):
+		var a: Vector3 = waypoints[i]
+		var b: Vector3 = waypoints[(i + 1) % n]
+		var mid := (a + b) * 0.5
+		var d := Vector3(b.x - a.x, 0.0, b.z - a.z)
+		var length := d.length()
+		var yaw := atan2(d.x, d.z)
+		var seg := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(9.5, 0.2, length + 0.8)
+		seg.mesh = bm
+		seg.material_override = road_mat
+		seg.position = Vector3(mid.x, 0.1, mid.z)
+		seg.rotation.y = yaw
+		road.add_child(seg)
+		if i % 2 == 0:
+			var dash := MeshInstance3D.new()
+			var dm := BoxMesh.new()
+			dm.size = Vector3(0.35, 0.06, maxf(1.0, length * 0.45))
+			dash.mesh = dm
+			dash.material_override = line_mat
+			dash.position = Vector3(mid.x, 0.22, mid.z)
+			dash.rotation.y = yaw
+			road.add_child(dash)
+		if i % 4 == 0:
+			var curb := MeshInstance3D.new()
+			var cm := BoxMesh.new()
+			cm.size = Vector3(0.6, 0.35, length + 0.8)
+			curb.mesh = cm
+			curb.material_override = curb_mat
+			var side := Vector3(d.z, 0.0, -d.x).normalized()
+			curb.position = Vector3(mid.x + side.x * 5.0, 0.18, mid.z + side.z * 5.0)
+			curb.rotation.y = yaw
+			road.add_child(curb)
+
+func build_city() -> void:
+	var node := Node3D.new()
+	node.name = "City"
+	add_child(node)
+	var colors := [Color(0.56, 0.57, 0.62), Color(0.42, 0.45, 0.52), Color(0.64, 0.6, 0.54), Color(0.34, 0.36, 0.42), Color(0.5, 0.53, 0.6)]
+	var step := 27.0
+	var count := 0
+	var x := -216.0
+	while x <= 216.0:
+		var z := -216.0
+		while z <= 216.0:
+			var p := Vector3(x, 0.0, z)
+			if _dist_to_track(p) > 18.0 and Vector2(x, z).length() < 225.0:
+				var h := rng.randf_range(9.0, 42.0)
+				if rng.randf() < 0.15:
+					h = rng.randf_range(52.0, 88.0)
+				var w := rng.randf_range(10.0, 16.0)
+				var dd := rng.randf_range(10.0, 16.0)
+				var col: Color = colors[count % colors.size()]
+				add_solid_box(node, Vector3(x, h * 0.5, z), Vector3(w, h, dd), col)
+				if h > 40.0:
+					add_box(node, Vector3(x, h + 1.5, z), Vector3(w * 0.4, 3.0, dd * 0.4), Color(0.7, 0.2, 0.2))
+				count += 1
+			z += step
+		x += step
+	print("CITY_BUILDINGS ", count)
+
+func build_terrain() -> void:
+	var node := Node3D.new()
+	node.name = "Terrain"
+	add_child(node)
+	var trunk_mat := mat(Color(0.28, 0.2, 0.12), 0.9)
+	var leaf_mat := mat(Color(0.16, 0.42, 0.18), 0.85)
+	var rock_mat := mat(Color(0.4, 0.4, 0.42), 0.9)
+	var trees := 0
+	var i := 0
+	while i < 260:
+		var x := rng.randf_range(-240.0, 240.0)
+		var z := rng.randf_range(-240.0, 240.0)
+		var p := Vector3(x, 0.0, z)
+		if _dist_to_track(p) > 14.0:
+			var h := rng.randf_range(6.0, 13.0)
+			var trunk := MeshInstance3D.new()
+			var tm := CylinderMesh.new()
+			tm.top_radius = 0.35
+			tm.bottom_radius = 0.5
+			tm.height = h
+			trunk.mesh = tm
+			trunk.material_override = trunk_mat
+			trunk.position = Vector3(x, h * 0.5, z)
+			node.add_child(trunk)
+			var crown := MeshInstance3D.new()
+			var cm := SphereMesh.new()
+			cm.radius = rng.randf_range(2.0, 3.6)
+			cm.height = cm.radius * 2.0
+			crown.mesh = cm
+			crown.material_override = leaf_mat
+			crown.position = Vector3(x, h + cm.radius * 0.6, z)
+			node.add_child(crown)
+			trees += 1
+		i += 1
+	var m := 0
+	while m < 26:
+		var ang := TAU * float(m) / 26.0
+		var rad := rng.randf_range(210.0, 300.0)
+		var mh := rng.randf_range(30.0, 90.0)
+		var mountain := MeshInstance3D.new()
+		var mm := CylinderMesh.new()
+		mm.top_radius = 0.0
+		mm.bottom_radius = rng.randf_range(50.0, 95.0)
+		mm.height = mh
+		mm.radial_segments = 10
+		mountain.mesh = mm
+		mountain.material_override = rock_mat
+		mountain.position = Vector3(cos(ang) * rad, mh * 0.5, sin(ang) * rad)
+		node.add_child(mountain)
+		m += 1
+	print("TERRAIN_TREES ", trees)
+
+# ---------- player ----------
+
+func build_player() -> void:
+	player = CharacterBody3D.new()
+	player.name = "Player"
+	var cs := CollisionShape3D.new()
+	if is_runner:
+		var cap := CapsuleShape3D.new()
+		cap.radius = 0.45
+		cap.height = 1.7
+		cs.shape = cap
+		cs.position = Vector3(0, 0.9, 0)
+	else:
+		var box := BoxShape3D.new()
+		box.size = Vector3(2.0, 1.1, 4.2)
+		cs.shape = box
+		cs.position = Vector3(0, 0.7, 0)
+	player.add_child(cs)
+	add_child(player)
+
+	var start: Vector3 = waypoints[0]
+	var nextp: Vector3 = waypoints[1]
+	var dir := Vector3(nextp.x - start.x, 0.0, nextp.z - start.z).normalized()
+	player.position = Vector3(start.x, 0.1, start.z)
+	player.rotation.y = atan2(-dir.x, -dir.z)
+	last_pos = player.position
+	last_angle = atan2(player.position.z, player.position.x)
+	total_angle = 0.0
+
+	car_root = Node3D.new()
+	car_root.name = "Body"
+	player.add_child(car_root)
+	var main_col := Color.from_string(cfg_str("car_color", "#ff3355"), Color(0.9, 0.2, 0.25))
+	var accent_col := Color.from_string(cfg_str("accent", "#5ad1ff"), Color(0.35, 0.8, 1.0))
+	if is_runner:
+		add_box(car_root, Vector3(0, 1.0, 0), Vector3(0.7, 1.0, 0.45), main_col)
+		add_box(car_root, Vector3(0, 1.62, 0), Vector3(0.36, 0.36, 0.36), Color(0.9, 0.75, 0.6))
+		add_box(car_root, Vector3(0.3, 0.55, 0), Vector3(0.24, 0.9, 0.24), Color(0.15, 0.15, 0.2))
+		add_box(car_root, Vector3(-0.3, 0.55, 0), Vector3(0.24, 0.9, 0.24), Color(0.15, 0.15, 0.2))
+	else:
+		add_box(car_root, Vector3(0, 0.75, 0), Vector3(1.9, 0.62, 4.1), main_col)
+		add_box(car_root, Vector3(0, 1.22, -0.15), Vector3(1.55, 0.55, 2.0), main_col.darkened(0.12))
+		add_box(car_root, Vector3(0, 1.25, -0.2), Vector3(1.45, 0.42, 0.35), Color(0.1, 0.12, 0.16))
+		add_box(car_root, Vector3(0, 0.95, -2.05), Vector3(1.7, 0.18, 0.16), accent_col)
+		add_box(car_root, Vector3(0, 0.95, 2.05), Vector3(1.7, 0.18, 0.16), Color(0.9, 0.15, 0.15))
+		add_box(car_root, Vector3(0, 0.55, -2.0), Vector3(1.9, 0.2, 0.3), Color(0.12, 0.12, 0.14))
+		add_box(car_root, Vector3(0, 0.55, 2.0), Vector3(1.9, 0.2, 0.3), Color(0.12, 0.12, 0.14))
+		add_box(car_root, Vector3(0, 1.55, 0.9), Vector3(0.18, 0.5, 0.18), Color(0.12, 0.12, 0.14))
+		var wheel_col := Color(0.09, 0.09, 0.1)
+		var offs := [Vector3(1.0, 0.6, -1.35), Vector3(-1.0, 0.6, -1.35), Vector3(1.0, 0.6, 1.35), Vector3(-1.0, 0.6, 1.35)]
+		for o in offs:
+			var w := Node3D.new()
+			var wm := MeshInstance3D.new()
+			var cyl := CylinderMesh.new()
+			cyl.top_radius = 0.42
+			cyl.bottom_radius = 0.42
+			cyl.height = 0.32
+			cyl.radial_segments = 12
+			wm.mesh = cyl
+			wm.material_override = mat(wheel_col, 0.9)
+			wm.rotation_degrees = Vector3(0, 0, 90)
+			w.add_child(wm)
+			w.position = o
+			car_root.add_child(w)
+			wheels.append(w)
+
+	if cfg_str("time_of_day", "day") == "night":
+		var lamp := OmniLight3D.new()
+		lamp.light_energy = 3.0
+		lamp.omni_range = 26.0
+		lamp.position = Vector3(0, 1.6, -2.2)
+		car_root.add_child(lamp)
+
+	cam = Camera3D.new()
+	cam.name = "Camera"
+	cam.fov = 72.0
+	cam.far = 900.0
+	add_child(cam)
+	var behind := Vector3(sin(player.rotation.y), 0.0, cos(player.rotation.y))
+	cam.position = player.position + behind * 10.0 + Vector3(0, 4.6, 0)
+	cam.look_at(player.position + Vector3(0, 1.2, 0), Vector3.UP)
+	cam.current = true
+
+# ---------- rivals ----------
+
+func build_rivals() -> void:
+	var count := 0 if is_runner else int(clamp(cfg_int("rivals", 4), 0, 12))
+	if count <= 0:
+		return
+	var node := Node3D.new()
+	node.name = "Rivals"
+	add_child(node)
+	var palette := [Color(0.2, 0.45, 0.95), Color(0.95, 0.75, 0.15), Color(0.25, 0.8, 0.45), Color(0.85, 0.3, 0.85), Color(0.95, 0.5, 0.2), Color(0.3, 0.85, 0.9)]
+	for i in range(count):
+		var r := Node3D.new()
+		var col: Color = palette[i % palette.size()]
+		add_box(r, Vector3(0, 0.75, 0), Vector3(1.85, 0.6, 4.0), col)
+		add_box(r, Vector3(0, 1.2, -0.1), Vector3(1.5, 0.5, 1.9), col.darkened(0.15))
+		add_box(r, Vector3(0, 0.9, -2.0), Vector3(1.6, 0.16, 0.14), Color(0.95, 0.95, 0.8))
+		node.add_child(r)
+		var wp: int = int((waypoints.size() * (i + 1)) / (count + 1))
+		var p: Vector3 = waypoints[wp]
+		r.position = Vector3(p.x, 0.05, p.z)
+		var base_speed := max_speed * rng.randf_range(0.72, 0.93)
+		rivals.append({"node": r, "next": (wp + 1) % waypoints.size(), "speed": base_speed})
+
+# ---------- hud ----------
+
+func build_theme() -> Theme:
+	var t := Theme.new()
+	if ResourceLoader.exists("res://fonts/Cairo-Regular.ttf"):
+		var f = load("res://fonts/Cairo-Regular.ttf")
+		if f != null:
+			t.default_font = f
+	t.default_font_size = 22
+	return t
+
+func make_label(text: String, size_px: int, color: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size_px)
+	l.add_theme_color_override("font_color", color)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	l.add_theme_constant_override("outline_size", 6)
+	return l
+
+func build_hud() -> void:
+	ui = CanvasLayer.new()
+	ui.name = "HUD"
+	add_child(ui)
+	ui_root = Control.new()
+	ui_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.theme = build_theme()
+	ui.add_child(ui_root)
+
+	lbl_speed = make_label("0 km/h", 34, Color(1, 1, 1))
+	lbl_speed.position = Vector2(24, 18)
+	ui_root.add_child(lbl_speed)
+
+	lbl_lap = make_label("", 26, Color(0.42, 0.85, 1.0))
+	lbl_lap.position = Vector2(24, 62)
+	ui_root.add_child(lbl_lap)
+
+	lbl_pos = make_label("", 26, Color(1, 0.92, 0.45))
+	lbl_pos.position = Vector2(24, 98)
+	ui_root.add_child(lbl_pos)
+
+	lbl_time = make_label("00:00.0", 26, Color(1, 1, 1))
+	lbl_time.position = Vector2(24, 134)
+	ui_root.add_child(lbl_time)
+
+	lbl_msg = make_label("", 30, Color(1, 0.95, 0.6))
+	lbl_msg.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	lbl_msg.position = Vector2(-150, 200)
+	lbl_msg.size = Vector2(300, 40)
+	lbl_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ui_root.add_child(lbl_msg)
+
+	build_touch_buttons()
+	build_overlay()
+	update_hud_labels()
+
+func build_touch_buttons() -> void:
+	var accent := Color.from_string(cfg_str("accent", "#5ad1ff"), Color(0.35, 0.8, 1.0))
+	var specs := [
+		{"key": "left", "text": "<", "pos": Vector2(28, -150), "anchor": 0},
+		{"key": "right", "text": ">", "pos": Vector2(140, -150), "anchor": 0},
+		{"key": "brake", "text": "|", "pos": Vector2(-250, -150), "anchor": 1},
+		{"key": "accel", "text": "^", "pos": Vector2(-138, -150), "anchor": 1}
+	]
+	for spec in specs:
+		var b := Button.new()
+		b.text = str(spec["text"])
+		b.add_theme_font_size_override("font_size", 40)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.06, 0.09, 0.55)
+		sb.border_color = accent
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(16)
+		b.add_theme_stylebox_override("normal", sb)
+		var sb2 := StyleBoxFlat.new()
+		sb2.bg_color = Color(0.05, 0.06, 0.09, 0.9)
+		sb2.border_color = accent
+		sb2.set_border_width_all(3)
+		sb2.set_corner_radius_all(16)
+		b.add_theme_stylebox_override("pressed", sb2)
+		b.focus_mode = Control.FOCUS_NONE
+		if int(spec["anchor"]) == 0:
+			b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+		else:
+			b.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		b.position = spec["pos"]
+		b.size = Vector2(96, 96)
+		var key := str(spec["key"])
+		b.button_down.connect(func(): touch[key] = true)
+		b.button_up.connect(func(): touch[key] = false)
+		ui_root.add_child(b)
+
+func build_overlay() -> void:
+	overlay = Control.new()
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	ui_root.add_child(overlay)
+	var bg := ColorRect.new()
+	bg.color = Color(0.03, 0.04, 0.07, 0.94)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(bg)
+	var accent := Color.from_string(cfg_str("accent", "#5ad1ff"), Color(0.35, 0.8, 1.0))
+	var title := make_label(cfg_str("title", "Street Racer"), 60, accent)
+	title.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	title.position = Vector2(-420, 140)
+	title.size = Vector2(840, 90)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	overlay.add_child(title)
+	var sub := make_label(cfg_str("subtitle", ""), 26, Color(0.85, 0.88, 0.95))
+	sub.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	sub.position = Vector2(-420, 235)
+	sub.size = Vector2(840, 40)
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	overlay.add_child(sub)
+	var hint := make_label("WASD / arrows  ·  C camera", 20, Color(0.7, 0.75, 0.85))
+	hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	hint.position = Vector2(-420, 292)
+	hint.size = Vector2(840, 30)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	overlay.add_child(hint)
+	var start_btn := Button.new()
+	start_btn.text = "ابدأ"
+	start_btn.add_theme_font_size_override("font_size", 34)
+	start_btn.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	start_btn.position = Vector2(-130, 370)
+	start_btn.size = Vector2(260, 84)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.06, 0.08, 0.12, 0.95)
+	sb.border_color = accent
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(18)
+	start_btn.add_theme_stylebox_override("normal", sb)
+	start_btn.add_theme_stylebox_override("hover", sb)
+	start_btn.add_theme_stylebox_override("pressed", sb)
+	start_btn.pressed.connect(start_game)
+	overlay.add_child(start_btn)
+
+func start_game() -> void:
+	if started:
+		return
+	started = true
+	race_time = 0.0
+	lap = 0
+	total_angle = 0.0
+	last_angle = atan2(player.position.z, player.position.x)
+	distance_run = 0.0
+	last_pos = player.position
+	overlay.visible = false
+	lbl_msg.text = ""
+
+func update_hud_labels() -> void:
+	if lbl_lap == null:
+		return
+	if is_runner:
+		lbl_lap.text = "المسافة %d / %d م" % [int(distance_run), int(goal_m)]
+		lbl_pos.text = ""
+	else:
+		lbl_lap.text = "اللفة %d / %d" % [mini(lap + 1, laps_total), laps_total]
+		lbl_pos.text = "المركز %d / %d" % [player_rank(), rivals.size() + 1]
+	lbl_speed.text = "%d km/h" % int(absf(speed) * 3.6)
+	var mins := int(race_time / 60.0)
+	var secs := race_time - float(mins) * 60.0
+	lbl_time.text = "%02d:%04.1f" % [mins, secs]
+
+# ---------- loop ----------
+
+var _c_toggle_held := false
+var _selftest := false
+var _selftest_t := 0.0
+
+func _process(delta: float) -> void:
+	if not started:
+		return
+	if not finished:
+		race_time += delta
+		update_camera(delta)
+		update_progress(delta)
+	update_hud_labels()
+	if Input.is_key_pressed(KEY_C):
+		if not _c_toggle_held:
+			_c_toggle_held = true
+			cam_mode = 1 - cam_mode
+	else:
+		_c_toggle_held = false
+	if _selftest:
+		_selftest_tick(delta)
+	if finished and Input.is_key_pressed(KEY_R):
+		get_tree().reload_current_scene()
+
+func _physics_process(delta: float) -> void:
+	if player == null:
+		return
+	if not started or finished:
+		velocity_decel(delta)
+		return
+	var accel_in := 0.0
+	var brake_in := 0.0
+	var steer_in := 0.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP) or touch["accel"]:
+		accel_in = 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or touch["brake"]:
+		brake_in = 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT) or touch["left"]:
+		steer_in -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT) or touch["right"]:
+		steer_in += 1.0
+
+	if _selftest:
+		accel_in = 1.0
+		steer_in = 0.35
+	var accel_rate := 15.0 if not is_runner else 9.0
+	var brake_rate := 30.0 if not is_runner else 14.0
+	if is_runner and brake_in < 1.0:
+		accel_in = 1.0
+	if accel_in > 0.0:
+		speed = minf(speed + accel_rate * delta, max_speed)
+	elif brake_in > 0.0:
+		speed = maxf(speed - brake_rate * delta, -max_speed * 0.35)
+	else:
+		speed = move_toward(speed, 0.0, (5.0 if not is_runner else 3.0) * delta)
+
+	var ratio := clampf(absf(speed) / max_speed, 0.0, 1.0)
+	var turn := lerpf(2.7, 1.15, ratio)
+	if is_runner:
+		turn = lerpf(3.6, 2.2, ratio)
+	if absf(speed) > 0.6:
+		player.rotation.y -= steer_in * turn * delta * signf(speed)
+		if not is_runner and car_root != null:
+			car_root.rotation.z = lerpf(car_root.rotation.z, -steer_in * 0.06 * ratio, 0.15)
+
+	var fwd := Vector3(-sin(player.rotation.y), 0.0, -cos(player.rotation.y))
+	player.velocity.x = fwd.x * speed
+	player.velocity.z = fwd.z * speed
+	if not player.is_on_floor():
+		player.velocity.y -= 26.0 * delta
+	else:
+		player.velocity.y = 0.0
+	player.move_and_slide()
+
+	if not is_runner:
+		for w in wheels:
+			w.rotation.x -= speed * delta * 2.2
+
+func _selftest_tick(delta: float) -> void:
+	_selftest_t += delta
+	if int(_selftest_t * 2.0) != int((_selftest_t - delta) * 2.0):
+		print("SELFTEST t=", snappedf(_selftest_t, 0.5), " pos=", player.position, " speed=", snappedf(speed, 0.1), " lap=", lap, " rank=", player_rank())
+	if _selftest_t > 12.0:
+		print("SELFTEST_DONE dist=", snappedf(player.position.distance_to(waypoints[0]), 0.1), " lap=", lap)
+		get_tree().quit()
+
+func velocity_decel(delta: float) -> void:
+	speed = move_toward(speed, 0.0, 18.0 * delta)
+	player.velocity.x = 0.0
+	player.velocity.z = 0.0
+	if not player.is_on_floor():
+		player.velocity.y -= 26.0 * delta
+	else:
+		player.velocity.y = 0.0
+	player.move_and_slide()
+
+func update_camera(delta: float) -> void:
+	if cam == null or player == null:
+		return
+	var p := player.position
+	var behind := Vector3(sin(player.rotation.y), 0.0, cos(player.rotation.y))
+	var want: Vector3
+	if cam_mode == 0:
+		want = p + behind * 10.5 + Vector3(0, 4.8, 0)
+	else:
+		want = p - behind * 0.4 + Vector3(0, 2.1, 0)
+	var k := 1.0 - pow(0.0015, delta)
+	cam.position = cam.position.lerp(want, k)
+	if cam_mode == 1:
+		cam.look_at(p - behind * 26.0 + Vector3(0, 1.4, 0), Vector3.UP)
+	else:
+		cam.look_at(p + Vector3(0, 1.3, 0), Vector3.UP)
+
+func update_progress(delta: float) -> void:
+	var p := player.position
+	if is_runner:
+		var d := Vector2(p.x - last_pos.x, p.z - last_pos.z).length()
+		if d < 30.0:
+			distance_run += d
+		last_pos = p
+		if distance_run >= goal_m:
+			finish_run()
+		return
+	var ang := atan2(p.z, p.x)
+	var d_ang := wrapf(ang - last_angle, -PI, PI)
+	total_angle += d_ang
+	last_angle = ang
+	if absf(total_angle) >= TAU:
+		total_angle -= TAU * signf(total_angle)
+		lap += 1
+		if lap >= laps_total:
+			finish_run()
+	for r in rivals:
+		var node: Node3D = r["node"]
+		var tgt: Vector3 = waypoints[int(r["next"])]
+		var to := Vector3(tgt.x - node.position.x, 0.0, tgt.z - node.position.z)
+		if to.length() < 8.0:
+			r["next"] = (int(r["next"]) + 1) % waypoints.size()
+		if to.length() > 0.01:
+			var dir := to.normalized()
+			node.position += dir * float(r["speed"]) * delta
+			node.rotation.y = atan2(-dir.x, -dir.z)
+
+func player_rank() -> int:
+	if is_runner:
+		return 1
+	var p := player.position
+	var mine := absf(atan2(p.z, p.x))
+	var rank := 1
+	for r in rivals:
+		var node: Node3D = r["node"]
+		var a := absf(atan2(node.position.z, node.position.x))
+		if a > mine:
+			rank += 1
+	return rank
+
+func finish_run() -> void:
+	if finished:
+		return
+	finished = true
+	speed = 0.0
+	var mins := int(race_time / 60.0)
+	var secs := race_time - float(mins) * 60.0
+	if is_runner:
+		lbl_msg.text = "خلصت %d م في %02d:%04.1f" % [int(goal_m), mins, secs]
+	else:
+		lbl_msg.text = "خلصت %d لفات في %02d:%04.1f" % [laps_total, mins, secs]
+	print("GAME_FINISH time=", race_time, " laps=", lap)
+`;
+
+function godotConfig(args) {
+  const a = args && typeof args === 'object' ? args : {};
+  const inner = (a.config && typeof a.config === 'object') ? a.config : {};
+  const merged = Object.assign({}, inner, a);
+  delete merged.config;
+  const str = (k, d) => (merged[k] === undefined || merged[k] === null || String(merged[k]).trim() === '' ? d : String(merged[k]));
+  const num = (k, d, lo, hi) => {
+    const v = parseFloat(merged[k]);
+    if (!isFinite(v)) return d;
+    return Math.min(hi, Math.max(lo, v));
+  };
+  return {
+    id: str('id', 'godot-game').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'godot-game',
+    title: str('title', 'Street Racer'),
+    subtitle: str('subtitle', ''),
+    mode: (str('mode', 'race') === 'runner' ? 'runner' : 'race'),
+    player: (str('player', 'car') === 'runner' ? 'runner' : 'car'),
+    world: (str('world', 'city') === 'terrain' ? 'terrain' : 'city'),
+    rivals: Math.round(num('rivals', 4, 0, 12)),
+    laps: Math.round(num('laps', 3, 1, 20)),
+    level_goal_m: Math.round(num('level_goal_m', 600, 50, 20000)),
+    speed: num('speed', 1, 0.4, 2),
+    car_color: str('car_color', '#ff3355'),
+    accent: str('accent', '#5ad1ff'),
+    time_of_day: (str('time_of_day', 'day') === 'night' ? 'night' : 'day'),
+  };
+}
+
+async function taskGodotBuild(args) {
+  const t0 = Date.now();
+  const cfg = godotConfig(args);
+  const id = cfg.id;
+  const repo = process.env.GITHUB_WORKSPACE || process.cwd();
+  const projDir = path.join('/tmp', 'godot-' + id);
+  const outDir = path.join(projDir, 'build');
+  const relDir = path.join('docs', 'godot', id);
+  const pubDir = path.join(repo, relDir);
+  const git = (a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const steps = [];
+  const step = (label, fn) => {
+    const s = Date.now();
+    const out = fn();
+    steps.push(label + ' ' + ((Date.now() - s) / 1000).toFixed(1) + 's');
+    return out;
+  };
+
+  const publishError = (msg) => {
+    try {
+      fs.mkdirSync(pubDir, { recursive: true });
+      fs.writeFileSync(path.join(pubDir, 'BUILD_ERROR.txt'), msg + '\n\n' + steps.join('\n'));
+      git(['config', 'user.email', 'runner@users.noreply.github.com']);
+      git(['config', 'user.name', 'cm7 runner']);
+      git(['add', relDir]);
+      git(['commit', '-m', 'godot build error ' + id]);
+      git(['push', 'origin', 'HEAD:main']);
+      log('godot_build: error published at ' + GODOT_PAGES_BASE + id + '/BUILD_ERROR.txt');
+    } catch (e) {
+      log('godot_build: could not publish the error file: ' + (e && e.message ? e.message : e));
+    }
+  };
+
+  try {
+    fs.rmSync(projDir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(projDir, 'fonts'), { recursive: true });
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'project.godot'), GODOT_PROJECT_GO.split('__GAME_TITLE__').join(cfg.title));
+    fs.writeFileSync(path.join(projDir, 'main.tscn'), GODOT_MAIN_TSCN);
+    fs.writeFileSync(path.join(projDir, 'export_presets.cfg'), GODOT_EXPORT_PRESETS);
+    fs.writeFileSync(path.join(projDir, 'game.gd'), GODOT_GAME_GD);
+    fs.writeFileSync(path.join(projDir, 'config.json'), JSON.stringify(cfg, null, 2) + '\n');
+    // Arabic + Latin text needs a font with those glyphs; the default Godot font has neither Arabic nor a full Latin set
+    try {
+      const fres = await fetch(GODOT_TPL_BASE + 'Cairo-Regular.ttf');
+      if (fres.ok) {
+        fs.writeFileSync(path.join(projDir, 'fonts', 'Cairo-Regular.ttf'), Buffer.from(await fres.arrayBuffer()));
+        steps.push('font ok');
+      } else {
+        steps.push('font missing HTTP ' + fres.status);
+      }
+    } catch (e) {
+      steps.push('font fetch failed');
+    }
+
+    const ver = step('version', () => runCmd('godot', ['--version'], 60000).trim());
+    step('import', () => {
+      try {
+        return runCmd('godot', ['--headless', '--path', projDir, '--import'], 420000);
+      } catch (e) {
+        steps.push('import exit ' + (e && e.status ? e.status : '?'));
+        return '';
+      }
+    });
+    let expOut = '';
+    step('export', () => {
+      try {
+        expOut = runCmd('godot', ['--headless', '--path', projDir, '--export-release', 'Web', path.join(outDir, 'index.html')], 600000);
+      } catch (e) {
+        expOut = String((e && e.stdout) || '') + String((e && e.stderr) || '') + ' exit ' + (e && e.status ? e.status : '?');
+        steps.push('export exit ' + (e && e.status ? e.status : '?'));
+      }
+      return expOut;
+    });
+    const files = fs.existsSync(outDir) ? fs.readdirSync(outDir) : [];
+    const idx = path.join(outDir, 'index.html');
+    if (!fs.existsSync(idx)) {
+      const msg = 'no index.html after export. godot ' + ver + '\nexport output:\n' + String(expOut).slice(-1500) + '\nfiles: ' + files.join(', ');
+      publishError(msg);
+      return { body: '❌ فشل تصدير لعبة Godot\n' + msg.slice(0, 900), title: '' };
+    }
+    if (!files.some((f) => f.endsWith('.wasm'))) {
+      const msg = 'export produced no wasm. files: ' + files.join(', ');
+      publishError(msg);
+      return { body: '❌ التصدير ناقص (لا يوجد ملف wasm)\n' + msg, title: '' };
+    }
+    const wasmBytes = files.filter((f) => f.endsWith('.wasm')).reduce((n, f) => n + fs.statSync(path.join(outDir, f)).size, 0);
+
+    fs.rmSync(pubDir, { recursive: true, force: true });
+    fs.mkdirSync(pubDir, { recursive: true });
+    for (const f of files) {
+      fs.copyFileSync(path.join(outDir, f), path.join(pubDir, f));
+    }
+    const zipName = id + '-project.zip';
+    step('zip', () => execFileSync('zip', ['-q', '-r', path.join(pubDir, zipName), '.', '-x', 'build/*', '-x', '.godot/*'], { cwd: projDir, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }));
+
+    git(['config', 'user.email', 'runner@users.noreply.github.com']);
+    git(['config', 'user.name', 'cm7 runner']);
+    git(['add', relDir]);
+    let sha = '';
+    try {
+      git(['commit', '-m', 'godot build ' + id]);
+      git(['push', 'origin', 'HEAD:main']);
+      sha = git(['rev-parse', 'HEAD']).slice(0, 7);
+    } catch (e) {
+      const msg = String((e && e.stderr) || (e && e.message) || e);
+      if (msg.includes('nothing to commit')) {
+        sha = git(['rev-parse', 'HEAD']).slice(0, 7);
+        steps.push('unchanged');
+      } else {
+        throw e;
+      }
+    }
+    const url = GODOT_PAGES_BASE + id + '/index.html';
+    const zipUrl = GODOT_PAGES_BASE + id + '/' + zipName;
+    const total = ((Date.now() - t0) / 1000).toFixed(0);
+    log('godot_build: ' + id + ' -> ' + url + ' commit ' + sha + ' wasm ' + Math.round(wasmBytes / 1024) + 'KB total ' + total + 's ' + steps.join(' | '));
+    const body = '🎮 ' + cfg.title + '\n' + url + '\n' +
+      'مشروع Godot كامل: ' + zipUrl + '\n' +
+      cfg.world + ' · ' + cfg.mode + ' · ' + cfg.rivals + ' منافسين · ' + cfg.laps + ' لفات\n' +
+      'Godot ' + ver + ' · بناء ' + total + ' ثانية · ' + sha;
+    return { body: body, title: '', document: path.join(pubDir, zipName) };
+  } catch (e) {
+    const msg = String((e && e.stdout ? e.stdout : '') + (e && e.stderr ? e.stderr : '') + (e && e.message ? e.message : e)).slice(-1500);
+    publishError(msg);
+    return { body: '❌ فشل بناء Godot\n' + msg.slice(0, 900), title: '' };
+  }
+}
+
+
 // values that must never appear in any log line or message
 const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN, RUNNER_FETCH_KEY, AGNES_KEY].filter((v) => v && v.length >= 3);
 
@@ -101,7 +1125,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove', 'buildgame',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove', 'buildgame', 'godot_build',
 ];
 
 let TASK_ARGS = {};
@@ -1285,6 +2309,10 @@ async function runTask(page, name, args) {
       return taskBuildGame(args);
     }
 
+    case 'godot_build': {
+      return taskGodotBuild(args);
+    }
+
     case 'download_file': {
       fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
       const sel = args.selector || 'a[href]';
@@ -1445,7 +2473,7 @@ async function deliver(result, task, page) {
   const page = await context.newPage();
 
   try {
-    if (!['clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove', 'buildgame'].includes(TASK)) {
+    if (!['clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove', 'buildgame', 'godot_build'].includes(TASK)) {
       await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
       console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
