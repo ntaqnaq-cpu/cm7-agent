@@ -69,7 +69,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image',
 ];
 
 let TASK_ARGS = {};
@@ -186,15 +186,16 @@ async function sendMessage(text) {
   return data.result;
 }
 
-async function sendPhoto(caption) {
-  const { text, count } = maskSecrets(caption);
+async function sendPhotoFile(filePath, caption) {
+  const { text, count } = maskSecrets(caption || '');
   let body = text.length > 1000 ? text.slice(0, 997) + '...' : text;
   if (count) body += '\n🔒 تم حجب ' + count + ' قيمة.';
   const form = new FormData();
   form.append('chat_id', CHAT_ID);
-  form.append('caption', body);
-  const buf = fs.readFileSync(SHOT);
-  form.append('photo', new Blob([buf], { type: 'image/png' }), 'screenshot.png');
+  if (body) form.append('caption', body);
+  const buf = fs.readFileSync(filePath);
+  const mime = /\.png$/i.test(filePath) ? 'image/png' : 'image/jpeg';
+  form.append('photo', new Blob([buf], { type: mime }), path.basename(filePath));
   const data = await tgPost('sendPhoto', form);
   if (!data.ok) {
     console.log('sendPhoto error: ' + JSON.stringify(data));
@@ -202,6 +203,10 @@ async function sendPhoto(caption) {
   }
   console.log('sendPhoto ok message_id=' + data.result.message_id);
   return data.result;
+}
+
+async function sendPhoto(caption) {
+  return sendPhotoFile(SHOT, caption);
 }
 
 async function sendDocument(filePath, caption) {
@@ -592,6 +597,43 @@ function composeClip(scenes, out, width, height, secondsPer, fade) {
   return out;
 }
 
+async function taskImage(args) {
+  const prompt = String(args.prompt || INSTRUCTION || '').trim();
+  if (!prompt) return { body: '(مهمة image تحتاج {"prompt":"..."} أو تعليمات)', title: '' };
+
+  const w = parseInt(args.width || 1024, 10) || 1024;
+  const h = parseInt(args.height || 1024, 10) || 1024;
+  const model = args.model || 'turbo';
+  const seed = args.seed || Math.floor(Math.random() * 1e9);
+  const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(prompt) +
+    '?width=' + w + '&height=' + h + '&nologo=true&model=' + encodeURIComponent(model) + '&seed=' + seed;
+
+  const res = await fetch(url, { headers: { 'User-Agent': 'cm7-agent/1.0', Accept: 'image/*' } });
+  const buf = Buffer.from(await res.arrayBuffer());
+  const ct = String(res.headers.get('content-type') || '').toLowerCase();
+  const isJpeg = buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8;
+  const isPng = buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50;
+
+  if (!res.ok || !ct.startsWith('image/') || !(isJpeg || isPng)) {
+    const firstLine = buf.toString('utf8', 0, 300).split('\n')[0].slice(0, 160);
+    log('image: HTTP ' + res.status + ' content-type=' + ct + ' bytes=' + buf.length + ' first-line=' + firstLine);
+    const why = res.status === 402
+      ? 'المزوّد رفض الطلب (402، لا رصيد من هذه الشبكة).'
+      : res.status === 429
+        ? 'المزوّد يحدّ الطلبات الآن (429).'
+        : 'لم يصل ملف صورة (HTTP ' + res.status + ').';
+    return { body: '❌ تعذّر توليد الصورة: ' + why + '\n' + prompt, title: '' };
+  }
+
+  fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const ext = isPng ? '.png' : '.jpg';
+  const out = path.join(DOWNLOAD_DIR, 'image-' + Date.now() + ext);
+  fs.writeFileSync(out, buf);
+  log('image: saved ' + out + ' (' + buf.length + ' bytes, ' + ct + ')');
+  const caption = args.caption || ('🖼️ ' + prompt);
+  return { body: caption, photo: out, title: '' };
+}
+
 async function agnesAttempt(prompt, args) {
   if (!AGNES_KEY) return { ok: false, reason: 'no-key' };
   let create = await agnesPost(prompt, args);
@@ -829,6 +871,10 @@ async function runTask(page, name, args) {
       return taskClip(page, args);
     }
 
+    case 'image': {
+      return taskImage(args);
+    }
+
     case 'download_file': {
       fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
       const sel = args.selector || 'a[href]';
@@ -915,7 +961,9 @@ function headerFor(task, title) {
 async function deliver(result, task, page) {
   const head = headerFor(task, result.title);
   const body = head + '\n\n' + (result.body || '');
-  if (result.video) {
+  if (result.photo) {
+    await sendPhotoFile(result.photo, body);
+  } else if (result.video) {
     await sendVideo(result.video, body);
   } else if (result.album) {
     await sendMediaGroup(result.album, result.albumCaptions || body);
@@ -982,7 +1030,7 @@ async function deliver(result, task, page) {
   const page = await context.newPage();
 
   try {
-    if (TASK !== 'clip') {
+    if (TASK !== 'clip' && TASK !== 'image') {
       await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
       console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });

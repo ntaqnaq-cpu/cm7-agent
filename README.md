@@ -24,7 +24,7 @@ Between 23:00 and 09:00 Europe/Istanbul the runner refuses any run that would se
 
 ## Task names
 
-`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`, `clip`
+`summarise`, `extract_links`, `extract_table`, `extract_text`, `screenshot`, `check_price`, `search_in_site`, `fill_form`, `click_sequence`, `wait_and_read`, `download_file`, `login`, `clip`, `image`
 
 `task_args` examples:
 
@@ -69,6 +69,10 @@ A login does not survive the run: the browser is thrown away. For day-to-day use
 - any failure falls back to a four-scene image album with Arabic captions and a one-line note, rendered locally with the same browser.
 
 Without an `AGNES_API_KEY` secret the task says so and sends the album instead. `{"album_test":true}` forces the album path.
+
+## image (Pollinations)
+
+`task: image` with `{"prompt":"..."}` fetches `https://image.pollinations.ai/prompt/<encoded>?width=1024&height=1024&nologo=true&model=turbo&seed=<random>`, checks the response is really a JPEG or PNG (not HTML, not a 402), saves it and sends it with `sendPhoto` and the caption (default `🖼️ <prompt>`). A non-image answer logs the status, content type and the first line of the body, and the chat gets a short Arabic failure line.
 
 ## Sessions (keeping a login between runs)
 
