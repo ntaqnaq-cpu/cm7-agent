@@ -204,6 +204,8 @@ var lap := 0
 var laps_total := 3
 var total_angle := 0.0
 var last_angle := 0.0
+var next_wp := 1
+var lap_started := false
 var distance_run := 0.0
 var last_pos := Vector3.ZERO
 var goal_m := 600.0
@@ -323,16 +325,29 @@ func add_solid_box(parent: Node, pos: Vector3, size: Vector3, color: Color, yaw 
 func build_world() -> void:
 	var night := cfg_str("time_of_day", "day") == "night"
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	var sky := Sky.new()
+	var sky_mat := ProceduralSkyMaterial.new()
 	if night:
-		env.background_color = Color(0.02, 0.03, 0.08)
+		sky_mat.sky_top_color = Color(0.02, 0.03, 0.09)
+		sky_mat.sky_horizon_color = Color(0.06, 0.08, 0.16)
+		sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.03)
+		sky_mat.ground_horizon_color = Color(0.05, 0.06, 0.1)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 		env.ambient_light_color = Color(0.28, 0.32, 0.5)
 		env.ambient_light_energy = 1.1
 	else:
-		env.background_color = Color(0.52, 0.72, 0.95)
-		env.ambient_light_color = Color(0.85, 0.88, 0.95)
-		env.ambient_light_energy = 1.0
+		sky_mat.sky_top_color = Color(0.24, 0.45, 0.82)
+		sky_mat.sky_horizon_color = Color(0.72, 0.83, 0.93)
+		sky_mat.ground_bottom_color = Color(0.2, 0.2, 0.2)
+		sky_mat.ground_horizon_color = Color(0.6, 0.65, 0.7)
+		env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env.ambient_light_energy = 1.2
+	sky_mat.sun_angle_max = 18.0
+	sky_mat.sun_curve = 0.12
+	sky.sky_material = sky_mat
+	env.sky = sky
+	env.background_mode = Environment.BG_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -341,7 +356,9 @@ func build_world() -> void:
 	sun.rotation_degrees = Vector3(-52, -38, 0)
 	sun.light_energy = 0.5 if night else 1.15
 	sun.light_color = Color(0.7, 0.78, 1.0) if night else Color(1.0, 0.97, 0.9)
-	sun.shadow_enabled = false
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 180.0
 	add_child(sun)
 
 	var ground := StaticBody3D.new()
@@ -542,6 +559,8 @@ func build_player() -> void:
 	last_pos = player.position
 	last_angle = atan2(player.position.z, player.position.x)
 	total_angle = 0.0
+	next_wp = 1
+	lap_started = false
 
 	car_root = Node3D.new()
 	car_root.name = "Body"
@@ -608,11 +627,18 @@ func build_rivals() -> void:
 	add_child(node)
 	var palette := [Color(0.2, 0.45, 0.95), Color(0.95, 0.75, 0.15), Color(0.25, 0.8, 0.45), Color(0.85, 0.3, 0.85), Color(0.95, 0.5, 0.2), Color(0.3, 0.85, 0.9)]
 	for i in range(count):
-		var r := Node3D.new()
+		var r := CharacterBody3D.new()
+		var cs := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(1.9, 1.2, 4.1)
+		cs.shape = shape
+		cs.position = Vector3(0, 0.7, 0)
+		r.add_child(cs)
 		var col: Color = palette[i % palette.size()]
 		add_box(r, Vector3(0, 0.75, 0), Vector3(1.85, 0.6, 4.0), col)
 		add_box(r, Vector3(0, 1.2, -0.1), Vector3(1.5, 0.5, 1.9), col.darkened(0.15))
 		add_box(r, Vector3(0, 0.9, -2.0), Vector3(1.6, 0.16, 0.14), Color(0.95, 0.95, 0.8))
+		add_box(r, Vector3(0, 1.45, 1.7), Vector3(1.5, 0.12, 0.4), col.darkened(0.3))
 		node.add_child(r)
 		var wp: int = int((waypoints.size() * (i + 1)) / (count + 1))
 		var p: Vector3 = waypoints[wp]
@@ -910,36 +936,43 @@ func update_progress(delta: float) -> void:
 		if distance_run >= goal_m:
 			finish_run()
 		return
-	var ang := atan2(p.z, p.x)
-	var d_ang := wrapf(ang - last_angle, -PI, PI)
-	total_angle += d_ang
-	last_angle = ang
-	if absf(total_angle) >= TAU:
-		total_angle -= TAU * signf(total_angle)
-		lap += 1
-		if lap >= laps_total:
-			finish_run()
+	# a lap only counts when the checkpoints are taken in order
+	var n := waypoints.size()
+	var d0 := Vector2(p.x - waypoints[next_wp].x, p.z - waypoints[next_wp].z).length()
+	var d1 := Vector2(p.x - waypoints[(next_wp + 1) % n].x, p.z - waypoints[(next_wp + 1) % n].z).length()
+	if d0 < 16.0 or d1 < 12.0:
+		next_wp = (next_wp + (1 if d0 < 16.0 else 2)) % n
+		if next_wp <= 2 and lap_started:
+			lap += 1
+			lap_started = false
+			if lap >= laps_total:
+				finish_run()
+		elif next_wp > 2:
+			lap_started = true
 	for r in rivals:
-		var node: Node3D = r["node"]
+		var node: CharacterBody3D = r["node"]
 		var tgt: Vector3 = waypoints[int(r["next"])]
 		var to := Vector3(tgt.x - node.position.x, 0.0, tgt.z - node.position.z)
-		if to.length() < 8.0:
+		if to.length() < 9.0:
 			r["next"] = (int(r["next"]) + 1) % waypoints.size()
 		if to.length() > 0.01:
 			var dir := to.normalized()
-			node.position += dir * float(r["speed"]) * delta
+			node.velocity = dir * float(r["speed"])
 			node.rotation.y = atan2(-dir.x, -dir.z)
+			if not node.is_on_floor():
+				node.velocity.y = -24.0
+			else:
+				node.velocity.y = 0.0
+			node.move_and_slide()
 
 func player_rank() -> int:
 	if is_runner:
 		return 1
-	var p := player.position
-	var mine := absf(atan2(p.z, p.x))
+	var mine := float(next_wp) + lap * float(waypoints.size())
 	var rank := 1
 	for r in rivals:
-		var node: Node3D = r["node"]
-		var a := absf(atan2(node.position.z, node.position.x))
-		if a > mine:
+		var theirs := float(int(r["next"])) + float(int(r.get("laps", 0))) * float(waypoints.size())
+		if theirs > mine:
 			rank += 1
 	return rank
 
