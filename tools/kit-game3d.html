@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لعبة</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b1020;color:#e8ecff;font-family:system-ui,sans-serif;overflow:hidden}
+  #hud{position:fixed;inset:12px auto auto 12px;font-size:14px;opacity:.85;pointer-events:none}
+  canvas{display:block;width:100%;height:100%}
+</style>
+</head>
+<body>
+<div id="hud"></div>
+<canvas id="c"></canvas>
+<script>
+const GK_CONFIG = __GK_CONFIG_JSON__;
+const c = document.getElementById('c');
+const ctx = c.getContext('2d');
+const hud = document.getElementById('hud');
+hud.textContent = (GK_CONFIG.title || 'لعبة') + ' - ' + (GK_CONFIG.subtitle || '');
+const balls = [];
+const color = GK_CONFIG.color || '#5ad1ff';
+const count = Math.max(1, Math.min(40, GK_CONFIG.balls || 8));
+for (let i = 0; i < count; i++) {
+  balls.push({ x: Math.random(), y: Math.random(), vx: (Math.random() - .5) * 0.004, vy: (Math.random() - .5) * 0.004, r: 8 + Math.random() * 18 });
+}
+function resize() { c.width = innerWidth * devicePixelRatio; c.height = innerHeight * devicePixelRatio; }
+addEventListener('resize', resize); resize();
+function frame() {
+  const w = c.width, h = c.height;
+  ctx.clearRect(0, 0, w, h);
+  for (const b of balls) {
+    b.x += b.vx; b.y += b.vy;
+    if (b.x < 0 || b.x > 1) b.vx *= -1;
+    if (b.y < 0 || b.y > 1) b.vy *= -1;
+    ctx.beginPath();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.85;
+    ctx.arc(b.x * w, b.y * h, b.r * devicePixelRatio, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>

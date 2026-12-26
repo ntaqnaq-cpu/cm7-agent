@@ -86,6 +86,8 @@ const AGNES_KEY = process.env.AGNES_API_KEY || '';
 const AGNES_MODEL = 'agnes-video-2.5-flash';
 const JOB_ID = (process.env.JOB_ID || '').trim();
 const JOB_DONE_URL = 'https://cm7-bashabot.kkvkkkkkkk100.workers.dev/jobdone';
+const KIT_URL = (process.env.KIT_URL || '').trim() || 'https://cm7-bashabot.kkvkkkkkkk100.workers.dev/v/kit-game3d';
+const PAGES_BASE = (process.env.PAGES_BASE || '').trim() || 'https://ntaqnaq-cpu.github.io/cm7-agent/games/';
 // values that must never appear in any log line or message
 const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN, RUNNER_FETCH_KEY, AGNES_KEY].filter((v) => v && v.length >= 3);
 
@@ -99,7 +101,7 @@ const MAX_TEXT = 2500;
 
 const TASK_NAMES = [
   'summarise', 'extract_links', 'extract_table', 'extract_text', 'screenshot',
-  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove',
+  'check_price', 'search_in_site', 'fill_form', 'click_sequence', 'wait_and_read', 'download_file', 'login', 'clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove', 'buildgame',
 ];
 
 let TASK_ARGS = {};
@@ -655,6 +657,65 @@ async function taskUpscale(args) {
   const size = fs.statSync(out).size;
   log('upscale: x' + factor + ' lanczos+unsharp, ' + size + ' bytes, ' + ((Date.now() - t0) / 1000).toFixed(1) + 's');
   return { body: '🖼️ تكبير ×' + factor + ' (lanczos، وليس ذكاءً اصطناعيًا)\n' + Math.round(size / 1024) + ' KB', photo: out, title: '' };
+}
+
+async function taskBuildGame(args) {
+  const id = String(args.id || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!id) return { body: '(مهمة buildgame تحتاج {"id":"...","config":{...}})', title: '' };
+  const cfg = args.config === undefined ? {} : args.config;
+  const caption = String(args.caption || '').trim();
+  const kitUrl = String(args.kit_url || KIT_URL).trim();
+  const repo = process.env.GITHUB_WORKSPACE || process.cwd();
+  const git = (a) => execFileSync('git', a, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const t0 = Date.now();
+  let kit = '';
+  try {
+    const res = await fetch(kitUrl);
+    if (!res.ok) {
+      log('buildgame: kit fetch HTTP ' + res.status + ' from ' + kitUrl);
+      return { body: '❌ تعذّر جلب قالب اللعبة (HTTP ' + res.status + ')\n' + kitUrl, title: '' };
+    }
+    kit = await res.text();
+  } catch (e) {
+    log('buildgame: kit fetch failed: ' + (e && e.message ? e.message : e));
+    return { body: '❌ تعذّر جلب قالب اللعبة\n' + kitUrl, title: '' };
+  }
+  if (!kit.includes('__GK_CONFIG_JSON__')) {
+    return { body: '❌ القالب لا يحتوي على العلامة __GK_CONFIG_JSON__', title: '' };
+  }
+  const json = JSON.stringify(cfg).replace(/</g, '\\u003c');
+  const html = kit.split('__GK_CONFIG_JSON__').join(json);
+  const rel = path.join('docs', 'games', id + '.html');
+  const file = path.join(repo, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  fs.writeFileSync(file, html);
+  let sha = '';
+  let pushed = false;
+  try {
+    git(['config', 'user.email', 'runner@users.noreply.github.com']);
+    git(['config', 'user.name', 'cm7 runner']);
+    if (before === html) {
+      sha = git(['rev-parse', 'HEAD']);
+      log('buildgame: ' + id + ' unchanged, nothing to commit');
+    } else {
+      git(['add', rel]);
+      git(['commit', '-m', 'game ' + id]);
+      git(['push', 'origin', 'HEAD:main']);
+      sha = git(['rev-parse', 'HEAD']);
+      pushed = true;
+    }
+  } catch (e) {
+    const msg = (e && e.stderr ? e.stderr : (e && e.message ? e.message : String(e))).trim().slice(-300);
+    log('buildgame: git failed: ' + msg);
+    return { body: '❌ فشل حفظ اللعبة في المستودع\n' + msg, title: '' };
+  }
+  const url = PAGES_BASE + id + '.html';
+  log('buildgame: ' + id + ' -> ' + url + ' commit ' + sha + (pushed ? ' pushed' : ' unchanged') + ' kit ' + kitUrl + ' (' + ((Date.now() - t0) / 1000).toFixed(1) + 's, ' + html.length + ' bytes)');
+  return {
+    body: '🎮 ' + id + '\n' + url + '\n' + sha.slice(0, 7) + (caption ? '\n\n' + caption : ''),
+    title: '',
+  };
 }
 
 async function taskBgRemove(args) {
@@ -1380,7 +1441,7 @@ async function deliver(result, task, page) {
   const page = await context.newPage();
 
   try {
-    if (!['clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove'].includes(TASK)) {
+    if (!['clip', 'image', 'imageweb', 'tts', 'doc_read', 'convert', 'compress', 'upscale', 'bgremove', 'buildgame'].includes(TASK)) {
       await page.goto(TARGET_URL, { waitUntil: 'load', timeout: 60000 }).catch(async (e) => {
       console.log('goto load timed out, retrying with domcontentloaded: ' + e.message);
       await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });

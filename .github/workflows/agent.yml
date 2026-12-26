@@ -8,7 +8,7 @@ on:
         required: true
         default: 'https://example.com'
       task:
-        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file | login | clip | image | imageweb | tts | doc_read | convert | compress | upscale | bgremove'
+        description: 'Task: summarise | extract_links | extract_table | extract_text | screenshot | check_price | search_in_site | fill_form | click_sequence | wait_and_read | download_file | login | clip | image | imageweb | tts | doc_read | convert | compress | upscale | bgremove | buildgame'
         required: false
         default: 'summarise'
       instruction:
@@ -84,7 +84,7 @@ on:
         default: '6'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   agent:
