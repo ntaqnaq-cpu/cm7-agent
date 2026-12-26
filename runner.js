@@ -1281,6 +1281,10 @@ async function runTask(page, name, args) {
       return taskBgRemove(args);
     }
 
+    case 'buildgame': {
+      return taskBuildGame(args);
+    }
+
     case 'download_file': {
       fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
       const sel = args.selector || 'a[href]';
