@@ -159,7 +159,7 @@ jobs:
           npm install playwright@1.49.1 --no-audit --no-fund
           npx playwright install --with-deps chromium
           pip install --quiet edge-tts pypdf python-docx openpyxl
-          pip install --quiet rembg onnxruntime watchdog 2>/dev/null || echo "rembg not installed (optional)"
+          pip install --quiet rembg onnxruntime pillow 2>/dev/null || echo "rembg not installed (optional)"
           sudo apt-get update -qq > /dev/null 2>&1 || true
           sudo apt-get install -y ffmpeg fonts-noto-core > /dev/null 2>&1 || true
           ffmpeg -version | head -1

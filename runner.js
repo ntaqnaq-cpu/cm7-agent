@@ -658,7 +658,7 @@ async function taskBgRemove(args) {
   const f = await downloadUrl(url, 'bg-' + Date.now() + '-' + name.replace(/[^\w.\-]+/g, '_'));
   const out = path.join(DOWNLOAD_DIR, 'nobg-' + Date.now() + '.png');
   try {
-    runCmd('rembg', ['i', f.path, out], 300000);
+    runCmd('python3', [path.join(__dirname, 'tools', 'bg_remove.py'), f.path, out], 600000);
   } catch (e) {
     const msg = (e && e.message ? e.message : String(e)).slice(0, 160);
     log('bgremove: rembg failed: ' + msg);
