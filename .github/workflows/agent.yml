@@ -46,6 +46,10 @@ on:
         type: boolean
         required: false
         default: false
+      job_id:
+        description: 'Worker job id: the runner reports done/failed to the worker when the run ends'
+        required: false
+        default: ''
       force_live:
         description: 'Allow a live send during quiet hours 23:00-09:00 (Europe/Istanbul). Only with an explicit request'
         type: boolean
@@ -114,6 +118,7 @@ jobs:
           FORCE_LIVE: ${{ inputs.force_live }}
           ALLOW_LIVE: ${{ inputs.allow_live }}
           ALLOWLIVE: ${{ inputs.allowLive }}
+          JOB_ID: ${{ inputs.job_id }}
           SESSION_NAME: ${{ inputs.session }}
           SESSION_STATE: ${{ secrets[inputs.session] }}
           SEND_IMAGE: ${{ inputs.send_image }}

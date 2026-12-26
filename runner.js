@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
@@ -53,6 +54,8 @@ const RUNNER_FETCH_KEY = process.env.RUNNER_FETCH_KEY || '';
 const AGNES_BASE = 'https://apihub.agnes-ai.com';
 const AGNES_KEY = process.env.AGNES_API_KEY || '';
 const AGNES_MODEL = 'agnes-video-2.5-flash';
+const JOB_ID = (process.env.JOB_ID || '').trim();
+const JOB_DONE_URL = 'https://cm7-bashabot.kkvkkkkkkk100.workers.dev/jobdone';
 // values that must never appear in any log line or message
 const RUNTIME_SECRETS = [CRED_USER_SECRET, CRED_PASS_SECRET, CRED_RUN_TOKEN, RUNNER_FETCH_KEY, AGNES_KEY].filter((v) => v && v.length >= 3);
 
@@ -507,19 +510,23 @@ async function agnesPoll(id) {
   return { ok: false, reason: 'timeout' };
 }
 
-async function renderScenes(context, prompt, n) {
+async function renderScenes(context, prompt, n, width, height) {
   fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const w = width || 1280;
+  const h = height || 720;
   const words = String(prompt).split(/\s+/).filter(Boolean);
   const per = Math.max(1, Math.ceil(words.length / n));
   const files = [];
   const esc = (t) => t.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   for (let i = 0; i < n; i++) {
     const chunk = words.slice(i * per, (i + 1) * per).join(' ') || String(prompt);
-    const html = '<html dir="rtl"><body style="margin:0;height:900px;display:flex;align-items:center;justify-content:center;' +
-      'background:linear-gradient(135deg,#0f172a,#1e293b);color:#f8fafc;font-family:system-ui,sans-serif">' +
-      '<div style="text-align:center;padding:60px"><div style="font-size:26px;opacity:.65">مشهد ' + (i + 1) + ' من ' + n + '</div>' +
-      '<div style="font-size:42px;margin-top:28px;line-height:1.45">' + esc(chunk) + '</div></div></body></html>';
+    const html = '<html dir="rtl"><body style="margin:0;width:' + w + 'px;height:' + h + 'px;display:flex;align-items:center;justify-content:center;' +
+      'background:linear-gradient(135deg,#0b1220,#1e293b 60%,#0f172a);color:#f8fafc;font-family:system-ui,\'Noto Sans Arabic\',sans-serif">' +
+      '<div style="text-align:center;padding:70px"><div style="font-size:' + Math.round(h / 24) + 'px;opacity:.6;letter-spacing:1px">مشهد ' + (i + 1) + ' من ' + n + '</div>' +
+      '<div style="width:120px;height:6px;background:#38bdf8;margin:' + Math.round(h / 24) + 'px auto;border-radius:3px"></div>' +
+      '<div style="font-size:' + Math.round(h / 11) + 'px;line-height:1.4;font-weight:600">' + esc(chunk) + '</div></div></body></html>';
     const p2 = await context.newPage();
+    await p2.setViewportSize({ width: w, height: h });
     await p2.setContent(html);
     const f = path.join(DOWNLOAD_DIR, 'scene-' + (i + 1) + '.png');
     await p2.screenshot({ path: f });
@@ -529,79 +536,130 @@ async function renderScenes(context, prompt, n) {
   return files;
 }
 
-async function taskClip(page, args) {
-  const prompt = String(args.prompt || INSTRUCTION || '').trim();
-  const context = page.context();
-
-  if (!prompt) {
-    return { body: '(مهمة clip تحتاج {"prompt":"..."} أو تعليمات في instruction)', title: '' };
+function ffmpegAvailable() {
+  try {
+    execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+    return true;
+  } catch (e) {
+    return false;
   }
+}
 
-  const asAlbum = async (note) => {
-    const files = await renderScenes(context, prompt, 4);
-    const caps = [note + '\n' + prompt].concat([2, 3, 4].map((i) => 'مشهد ' + i + ' من 4'));
-    return { body: note, album: files, albumCaptions: caps, title: '' };
-  };
-
-  if (args.album_test) return asAlbum('🎬 اختبار المسار البديل: ألبوم من أربعة مشاهد.');
-
-  if (!AGNES_KEY) {
-    const album = await asAlbum('🎬 لا يوجد مفتاح Agnes على هذا المستودع بعد، وهذه أربعة مشاهد بديلة.');
-    return album;
+function composeClip(scenes, out, width, height, secondsPer, fade) {
+  const fps = 30;
+  const frames = Math.round(secondsPer * fps);
+  const args = ['-y'];
+  for (const s of scenes) args.push('-i', s);
+  const parts = scenes.map((_, i) =>
+    '[' + i + ':v]scale=' + width + ':' + height + ':force_original_aspect_ratio=increase,crop=' + width + ':' + height +
+    ",zoompan=z='min(zoom+0.0012,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + frames + ':s=' + width + 'x' + height + ':fps=' + fps + ',setsar=1[v' + i + ']'
+  );
+  let last = 'v0';
+  for (let i = 1; i < scenes.length; i++) {
+    const offset = ((secondsPer - fade) * i).toFixed(2);
+    const tag = i === scenes.length - 1 ? 'vout' : 'x' + i;
+    parts.push('[' + last + '][v' + i + ']xfade=transition=fade:duration=' + fade + ':offset=' + offset + (i === scenes.length - 1 ? ',format=yuv420p' : '') + '[' + tag + ']');
+    last = tag;
   }
+  const total = (secondsPer * scenes.length - fade * (scenes.length - 1)).toFixed(2);
+  args.push('-filter_complex', parts.join(';'), '-map', '[vout]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23',
+    '-movflags', '+faststart', '-t', total, '-an', out);
+  execFileSync('ffmpeg', args, { stdio: 'ignore' });
+  return out;
+}
 
+async function agnesAttempt(prompt, args) {
+  if (!AGNES_KEY) return { ok: false, reason: 'no-key' };
   let create = await agnesPost(prompt, args);
 
   if (create.status === 429) {
     log('clip: 429 from provider edge, retrying once');
     await sleep(3000);
     create = await agnesPost(prompt, args);
-    if (create.status === 429) {
-      return asAlbum('🎬 المزوّد حجب الطلب من شبكة الخادم (429). هذه أربعة مشاهد بديلة.');
-    }
+    if (create.status === 429) return { ok: false, reason: 'blocked-429' };
   }
 
-  if (create.status === 503 && /video_queue_full/i.test(create.text || '')) {
+  if (create.status === 503) {
     await sleep(4000);
     create = await agnesPost(prompt, args);
-    if (create.status === 503) {
-      return asAlbum('⏳ المزوّد مشغول، جرّب بعد دقيقة. وهذه أربعة مشاهد بديلة.');
-    }
+    if (create.status === 503) return { ok: false, reason: 'queue-full' };
   }
 
-  if (create.status === 401) {
-    return { body: '❌ مفتاح Agnes غير صحيح، لذلك لم أستطع توليد الفيديو.', title: '' };
-  }
-
+  if (create.status === 401) return { ok: false, reason: 'bad-key' };
   if (create.status !== 200 && create.status !== 201) {
     log('clip: create failed HTTP ' + create.status + ' body=' + String(create.text || '').slice(0, 200));
-    return asAlbum('🎬 تعذّر توليد الفيديو (HTTP ' + create.status + '). هذه أربعة مشاهد بديلة.');
+    return { ok: false, reason: 'http-' + create.status };
   }
 
   const id = agnesJobId(create.json);
-  if (!id) {
-    log('clip: no job id in response');
-    return asAlbum('🎬 لم يصل معرّف الفيديو من المزوّد. هذه أربعة مشاهد بديلة.');
-  }
+  if (!id) return { ok: false, reason: 'no-job-id' };
   log('clip: job ' + id + ', polling');
 
   const poll = await agnesPoll(id);
-  if (!poll.ok) {
-    log('clip: poll failed (' + poll.reason + ')');
-    return asAlbum(poll.reason === 'timeout' ? '⌛ لم ينتهِ الفيديو خلال 45 ثانية. هذه أربعة مشاهد بديلة.' : '🎬 فشل توليد الفيديو. هذه أربعة مشاهد بديلة.');
-  }
+  if (!poll.ok) return { ok: false, reason: poll.reason };
 
   fs.mkdirSync(DOWNLOAD_DIR, { recursive: true });
-  const out = path.join(DOWNLOAD_DIR, 'clip-' + id + '.mp4');
+  const out = path.join(DOWNLOAD_DIR, 'clip-agnes-' + id + '.mp4');
   const res = await fetch(poll.url);
-  if (!res.ok) {
-    log('clip: download failed HTTP ' + res.status);
-    return asAlbum('🎬 تعذّر تنزيل الفيديو. هذه أربعة مشاهد بديلة.');
-  }
+  if (!res.ok) return { ok: false, reason: 'download-' + res.status };
   const buf = Buffer.from(await res.arrayBuffer());
   fs.writeFileSync(out, buf);
-  log('clip: downloaded ' + buf.length + ' bytes');
-  return { body: '🎬 الفيديو جاهز\n' + prompt, video: out, title: '' };
+  log('clip: agnes downloaded ' + buf.length + ' bytes');
+  return { ok: true, file: out };
+}
+
+async function taskClip(page, args) {
+  const prompt = String(args.prompt || INSTRUCTION || '').trim();
+  const context = page.context();
+  const vertical = String(args.orientation || '').toLowerCase() === 'vertical' || args.vertical === true;
+  const W = vertical ? 720 : 1280;
+  const H = vertical ? 1280 : 720;
+
+  if (!prompt) {
+    return { body: '(مهمة clip تحتاج {"prompt":"..."} أو تعليمات في instruction)', title: '' };
+  }
+
+  const asAlbum = async (note) => {
+    const files = await renderScenes(context, prompt, 4, W, H);
+    const caps = [note + '\n' + prompt].concat([2, 3, 4].map((i) => 'مشهد ' + i + ' من 4'));
+    return { body: note, album: files, albumCaptions: caps, title: '' };
+  };
+
+  const asLocalVideo = async (note) => {
+    const scenes = await renderScenes(context, prompt, 4, W, H);
+    const out = path.join(DOWNLOAD_DIR, 'clip-local-' + Date.now() + '.mp4');
+    composeClip(scenes, out, W, H, 2, 0.5);
+    const size = fs.statSync(out).size;
+    log('clip: composed locally ' + out + ' (' + size + ' bytes)');
+    return { body: '🎬 الفيديو جاهز' + (note ? '\n' + note : '') + '\n' + prompt, video: out, title: '' };
+  };
+
+  if (args.album_test) return asAlbum('🎬 اختبار المسار البديل: ألبوم من أربعة مشاهد.');
+
+  const agnes = await agnesAttempt(prompt, args).catch((e) => {
+    log('clip: agnes path error: ' + (e && e.message ? e.message : e));
+    return { ok: false, reason: 'exception' };
+  });
+
+  if (agnes.ok) {
+    return { body: '🎬 الفيديو جاهز (Agnes)\n' + prompt, video: agnes.file, title: '' };
+  }
+
+  const note = agnes.reason === 'bad-key'
+    ? 'تعذّر استخدام Agnes (مفتاح غير صحيح)، لذلك صنعت الفيديو محليًا.'
+    : agnes.reason === 'queue-full'
+      ? 'المزوّد مشغول، لذلك صنعت الفيديو محليًا.'
+      : agnes.reason === 'no-key'
+        ? ''
+        : 'المزوّد لم يتعاون، لذلك صنعت الفيديو محليًا.';
+  log('clip: agnes unavailable (' + agnes.reason + '), composing locally with ffmpeg');
+
+  try {
+    return await asLocalVideo(note);
+  } catch (e) {
+    log('clip: local composition failed: ' + (e && e.message ? e.message : e));
+    return asAlbum('🎬 تعذّر إنشاء الفيديو، وهذه أربعة مشاهد بديلة.');
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -803,6 +861,20 @@ function loadStorageState() {
   }
 }
 
+async function reportJob(state) {
+  if (!JOB_ID) return;
+  try {
+    const res = await fetch(JOB_DONE_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-runner-key': RUNNER_FETCH_KEY },
+      body: JSON.stringify({ chat: CHAT_ID, id: JOB_ID, state }),
+    });
+    log('jobdone: HTTP ' + res.status + ' state=' + state);
+  } catch (e) {
+    log('jobdone failed: ' + (e && e.message ? e.message : e));
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* main                                                                */
 /* ------------------------------------------------------------------ */
@@ -839,11 +911,13 @@ async function deliver(result, task, page) {
   const quiet = localHour >= QUIET_FROM || localHour < QUIET_TO;
   if (quiet && !DRY_RUN && !FORCE_LIVE && !ALLOW_LIVE) {
     console.log('refused: quiet hours in ' + QUIET_TZ + ' (local hour ' + localHour + '), task=' + TASK + ' without dry_run=true, allow_live=true or force_live=true. Nothing was run and nothing was sent.');
+    await reportJob('failed');
     process.exit(1);
   }
   console.log('run task=' + TASK + ' url=' + TARGET_URL + ' send_image=' + SEND_IMAGE + (WATCH ? ' watch' : '') + (DRY_RUN ? ' dry-run' : ''));
   if (!TASK_NAMES.includes(TASK)) {
     await sendMessage('🤖 مهمة غير معروفة: ' + TASK + '\nالمهام المتاحة: ' + TASK_NAMES.join(', '));
+    await reportJob('failed');
     process.exit(1);
   }
 
@@ -869,6 +943,7 @@ async function deliver(result, task, page) {
               : '⚠️ تعذّر جلب بيانات الدخول لهذا التشغيل.';
       await sendMessage(reason);
       console.log('login: credential fetch failed (status ' + fetched.status + '), stopping');
+      await reportJob('failed');
       process.exit(1);
     }
   }
@@ -907,6 +982,7 @@ async function deliver(result, task, page) {
         '\n\nلن أحاول تجاوز تسجيل الدخول. أضف أو جدّد الـ secret ' + (SESSION_NAME || 'SESSION_<SITE>') + ' ثم أعد التشغيل.');
       console.log('login wall detected, stopping');
       await browser.close();
+      await reportJob('failed');
       process.exit(1);
     }
 
@@ -935,8 +1011,10 @@ async function deliver(result, task, page) {
   } finally {
     await browser.close();
   }
+  await reportJob('done');
   console.log('done');
-})().catch((e) => {
+})().catch(async (e) => {
   console.error('runner failed: ' + (e && e.stack ? e.stack : e));
+  await reportJob('failed');
   process.exit(1);
 });
