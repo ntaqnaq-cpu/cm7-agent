@@ -1,0 +1,25 @@
+spacebase spacebase1
+steps: assets 50 files | version 0.0s | import 4.8s | export 3.3s
+export tail: /boom.wav.import
+	savepack: step 86: Storing File: res://.godot/imported/build.wav-e7b83be8988531c8ac8c5df8c439855e.sample
+	savepack: step 86: Storing File: res://sfx/build.wav.import
+	savepack: step 88: Storing File: res://.godot/imported/click.wav-bcd50a54d7ddda04053b7bcc30270872.sample
+	savepack: step 88: Storing File: res://sfx/click.wav.import
+	savepack: step 90: Storing File: res://.godot/imported/hit.wav-a92ea39c0d020236e572273e8ae7e65c.sample
+	savepack: step 90: Storing File: res://sfx/hit.wav.import
+	savepack: step 92: Storing File: res://.godot/imported/level.wav-35fb95d975d7465ac0a25ce1a6d35ccb.sample
+	savepack: step 92: Storing File: res://sfx/level.wav.import
+	savepack: step 94: Storing File: res://.godot/imported/shoot.wav-b280d0cd8488ec3282e3daa20e9276c8.sample
+	savepack: step 94: Storing File: res://sfx/shoot.wav.import
+	savepack: step 96: Storing File: res://.godot/imported/wave.wav-9a243c616f626ab80127d6c226b3abfe.sample
+	savepack: step 96: Storing File: res://sfx/wave.wav.import
+	savepack: step 98: Storing File: res://game.gdc
+	savepack: step 100: Storing File: res://.godot/exported/133200997/export-3070c538c03ee49b7677ff960a3f5195-main.scn
+	savepack: step 100: Storing File: res://game.gd.remap
+	savepack: step 100: Storing File: res://main.tscn.remap
+	savepack: step 100: Storing File: res://.godot/global_script_class_cache.cfg
+	savepack: step 100: Storing File: res://.godot/uid_cache.bin
+	savepack: step 100: Storing File: res://project.binary
+savepack: end
+
+files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4844, index.icon.png 5678, index.js 331495, index.pck 910064, index.png 21443, index.wasm 35376909
