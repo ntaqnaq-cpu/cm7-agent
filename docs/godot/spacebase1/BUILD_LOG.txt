@@ -1,19 +1,19 @@
 spacebase spacebase1
-steps: assets 50 files | version 0.0s | import 4.8s | export 3.3s
-export tail: /boom.wav.import
-	savepack: step 86: Storing File: res://.godot/imported/build.wav-e7b83be8988531c8ac8c5df8c439855e.sample
-	savepack: step 86: Storing File: res://sfx/build.wav.import
-	savepack: step 88: Storing File: res://.godot/imported/click.wav-bcd50a54d7ddda04053b7bcc30270872.sample
-	savepack: step 88: Storing File: res://sfx/click.wav.import
-	savepack: step 90: Storing File: res://.godot/imported/hit.wav-a92ea39c0d020236e572273e8ae7e65c.sample
-	savepack: step 90: Storing File: res://sfx/hit.wav.import
-	savepack: step 92: Storing File: res://.godot/imported/level.wav-35fb95d975d7465ac0a25ce1a6d35ccb.sample
-	savepack: step 92: Storing File: res://sfx/level.wav.import
-	savepack: step 94: Storing File: res://.godot/imported/shoot.wav-b280d0cd8488ec3282e3daa20e9276c8.sample
-	savepack: step 94: Storing File: res://sfx/shoot.wav.import
-	savepack: step 96: Storing File: res://.godot/imported/wave.wav-9a243c616f626ab80127d6c226b3abfe.sample
-	savepack: step 96: Storing File: res://sfx/wave.wav.import
-	savepack: step 98: Storing File: res://game.gdc
+steps: assets 76 files | version 0.0s | import 7.6s | export 5.1s
+export tail: port
+	savepack: step 91: Storing File: res://.godot/imported/shoppingCart.png-2b5516d230d901d5a532f83e414c3c50.ctex
+	savepack: step 91: Storing File: res://ui/shoppingCart.png.import
+	savepack: step 93: Storing File: res://.godot/imported/star.png-1e3add7496a56d90119af4d25245995b.ctex
+	savepack: step 93: Storing File: res://ui/star.png.import
+	savepack: step 94: Storing File: res://.godot/imported/target.png-3debb5b15fab6478ba90d58d780f2869.ctex
+	savepack: step 94: Storing File: res://ui/target.png.import
+	savepack: step 95: Storing File: res://.godot/imported/trashcan.png-4c0bd7ec7729ae90f91915b71194aedc.ctex
+	savepack: step 95: Storing File: res://ui/trashcan.png.import
+	savepack: step 96: Storing File: res://.godot/imported/wrench.png-8bfed5dd7940d3866f9c53dd0d93a37b.ctex
+	savepack: step 96: Storing File: res://ui/wrench.png.import
+	savepack: step 98: Storing File: res://.godot/imported/zoomIn.png-01e1470858e25b240cbbee10dde80196.ctex
+	savepack: step 98: Storing File: res://ui/zoomIn.png.import
+	savepack: step 99: Storing File: res://game.gdc
 	savepack: step 100: Storing File: res://.godot/exported/133200997/export-3070c538c03ee49b7677ff960a3f5195-main.scn
 	savepack: step 100: Storing File: res://game.gd.remap
 	savepack: step 100: Storing File: res://main.tscn.remap
@@ -22,4 +22,4 @@ export tail: /boom.wav.import
 	savepack: step 100: Storing File: res://project.binary
 savepack: end
 
-files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4844, index.icon.png 5678, index.js 331495, index.pck 910064, index.png 21443, index.wasm 35376909
+files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4844, index.icon.png 5678, index.js 331495, index.pck 967616, index.png 21443, index.wasm 35376909
