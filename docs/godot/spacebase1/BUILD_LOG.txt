@@ -1,5 +1,5 @@
 spacebase spacebase1
-steps: assets 83 files | version 0.0s | import 6.3s | export 4.1s
+steps: assets 83 files | version 0.0s | import 5.2s | export 3.0s
 export tail: port
 	savepack: step 92: Storing File: res://.godot/imported/shoppingCart.png-2b5516d230d901d5a532f83e414c3c50.ctex
 	savepack: step 92: Storing File: res://ui/shoppingCart.png.import
@@ -22,4 +22,4 @@ export tail: port
 	savepack: step 100: Storing File: res://project.binary
 savepack: end
 
-files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4845, index.icon.png 5678, index.js 331495, index.pck 2767504, index.png 21443, index.wasm 35376909
+files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4845, index.icon.png 5678, index.js 331495, index.pck 2769120, index.png 21443, index.wasm 35376909
