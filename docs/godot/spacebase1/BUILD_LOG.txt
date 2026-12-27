@@ -1,5 +1,5 @@
 spacebase spacebase1
-steps: assets 80 files | version 0.0s | import 5.2s | export 3.2s
+steps: assets 82 files | version 0.0s | import 5.9s | export 3.8s
 export tail: port
 	savepack: step 92: Storing File: res://.godot/imported/shoppingCart.png-2b5516d230d901d5a532f83e414c3c50.ctex
 	savepack: step 92: Storing File: res://ui/shoppingCart.png.import
@@ -7,8 +7,8 @@ export tail: port
 	savepack: step 93: Storing File: res://ui/star.png.import
 	savepack: step 94: Storing File: res://.godot/imported/target.png-3debb5b15fab6478ba90d58d780f2869.ctex
 	savepack: step 94: Storing File: res://ui/target.png.import
-	savepack: step 95: Storing File: res://.godot/imported/trashcan.png-4c0bd7ec7729ae90f91915b71194aedc.ctex
-	savepack: step 95: Storing File: res://ui/trashcan.png.import
+	savepack: step 96: Storing File: res://.godot/imported/trashcan.png-4c0bd7ec7729ae90f91915b71194aedc.ctex
+	savepack: step 96: Storing File: res://ui/trashcan.png.import
 	savepack: step 97: Storing File: res://.godot/imported/wrench.png-8bfed5dd7940d3866f9c53dd0d93a37b.ctex
 	savepack: step 97: Storing File: res://ui/wrench.png.import
 	savepack: step 98: Storing File: res://.godot/imported/zoomIn.png-01e1470858e25b240cbbee10dde80196.ctex
@@ -22,4 +22,4 @@ export tail: port
 	savepack: step 100: Storing File: res://project.binary
 savepack: end
 
-files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4845, index.icon.png 5678, index.js 331495, index.pck 1715504, index.png 21443, index.wasm 35376909
+files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4845, index.icon.png 5678, index.js 331495, index.pck 1736608, index.png 21443, index.wasm 35376909
