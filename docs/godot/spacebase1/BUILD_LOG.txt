@@ -22,4 +22,4 @@ export tail: port
 	savepack: step 100: Storing File: res://project.binary
 savepack: end
 
-files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4845, index.icon.png 5678, index.js 331495, index.pck 2769120, index.png 21443, index.wasm 35376909
+files: index.apple-touch-icon.png 12153, index.audio.worklet.js 7298, index.html 4845, index.icon.png 5678, index.js 331495, index.pck 2770224, index.png 21443, index.wasm 35376909
