@@ -82,7 +82,7 @@
   function setBadge(n) {
     ensureUI();
     if (n > 0) {
-      badge.textContent = '👥 ' + n;
+      badge.textContent = 'لاعبون: ' + n;
       badge.style.display = 'block';
     } else {
       badge.style.display = 'none';
@@ -107,7 +107,7 @@
 
   function maintenanceScreen(msg) {
     showOverlay(
-      '<div><div style="font-size:34px;margin-bottom:10px">🛠</div>' +
+      '<div><div style="font-size:20px;font-weight:800;margin-bottom:10px;letter-spacing:1px">صيانة</div>' +
       '<div style="font-size:19px;font-weight:800;margin-bottom:8px">اللعبة تحت الصيانة</div>' +
       '<div style="opacity:.85;font-size:15px">' + escapeHtml(msg || 'نرجع بعد شوي.') + '</div>' +
       '<button id="sb-retry" style="margin-top:18px;padding:12px 22px;border-radius:12px;border:0;font:800 15px system-ui;' +
@@ -119,8 +119,7 @@
 
   function bannedScreen() {
     showOverlay(
-      '<div><div style="font-size:34px;margin-bottom:10px">🚫</div>' +
-      '<div style="font-size:19px;font-weight:800">تم إيقاف هذا الجهاز عن اللعب</div>' +
+      '<div><div style="font-size:19px;font-weight:800;margin-bottom:8px">تم إيقاف هذا الجهاز عن اللعب</div>' +
       '<div style="opacity:.8;font-size:14px;margin-top:8px">إذا بتظن إنه خطأ، كلّم صاحب اللعبة.</div></div>'
     );
   }
