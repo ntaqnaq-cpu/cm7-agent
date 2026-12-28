@@ -1,0 +1,126 @@
+name: GAB APK analyze
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: job id from the bot
+        required: true
+      file_name:
+        description: original file name
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      WORKER: https://gab-bot.kkvkkkkkkk100.workers.dev
+      JOB: ${{ inputs.job }}
+    steps:
+      - name: Fetch the APK from the bot
+        run: |
+          set -euo pipefail
+          curl -fsSL "$WORKER/job/$JOB/source" -o /tmp/app.apk
+          ls -l /tmp/app.apk
+
+      - name: Tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apktool zip unzip >/dev/null
+          curl -fsSL -o /tmp/jadx.zip https://github.com/skylot/jadx/releases/download/v1.5.0/jadx-1.5.0.zip
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+          apktool --version || true
+
+      - name: Unpack
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          (apktool d -f -o work/apktool /tmp/app.apk > work/apktool.log 2>&1) || echo "apktool failed" >> work/apktool.log
+          (/tmp/jadx/bin/jadx -d work/jadx --no-res /tmp/app.apk > work/jadx.log 2>&1) || echo "jadx failed" >> work/jadx.log
+          tail -3 work/apktool.log || true
+          tail -3 work/jadx.log || true
+
+      - name: Sort into folders
+        run: |
+          set -uo pipefail
+          mkdir -p sorted/images sorted/audio sorted/config sorted/assets sorted/code
+          if [ -d work/apktool/res ]; then
+            find work/apktool/res -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' \) -exec cp --parents {} sorted/images/ \; || true
+            find work/apktool/res -type f \( -iname '*.mp3' -o -iname '*.ogg' -o -iname '*.wav' -o -iname '*.m4a' -o -iname '*.aac' -o -iname '*.flac' \) -exec cp --parents {} sorted/audio/ \; || true
+            find work/apktool/res -type f -iname '*.xml' -exec cp --parents {} sorted/config/ \; || true
+          fi
+          if [ -d work/apktool/assets ]; then
+            find work/apktool/assets -type f -exec cp --parents {} sorted/assets/ \; || true
+          fi
+          if [ -d work/apktool/smali ]; then cp -r work/apktool/smali sorted/code/smali 2>/dev/null || true; fi
+          if [ -d work/apktool/smali_classes2 ]; then cp -r work/apktool/smali_classes2 sorted/code/smali_classes2 2>/dev/null || true; fi
+          if [ -d work/jadx/sources ]; then cp -r work/jadx/sources sorted/code/java 2>/dev/null || true; fi
+          if [ -f work/apktool/AndroidManifest.xml ]; then cp work/apktool/AndroidManifest.xml sorted/config/AndroidManifest.xml; fi
+          cp work/apktool.log work/jadx.log sorted/ 2>/dev/null || true
+          echo "images: $(find sorted/images -type f | wc -l) audio: $(find sorted/audio -type f | wc -l) assets: $(find sorted/assets -type f | wc -l) code: $(find sorted/code -type f | wc -l)"
+
+      - name: Report
+        run: |
+          set -uo pipefail
+          {
+            echo "APK analysis report"
+            echo "==================="
+            echo "file: ${FILE_NAME:-app.apk}"
+            echo "size: $(stat -c %s /tmp/app.apk) bytes"
+            echo "sha256: $(sha256sum /tmp/app.apk | cut -d' ' -f1)"
+            echo
+            echo "Package / version"
+            grep -Eo 'package="[^"]+"|versionName="[^"]+"|versionCode="[^"]+"' work/apktool/AndroidManifest.xml 2>/dev/null | head -5
+            echo
+            echo "Permissions"
+            grep -Eo 'android.permission.[A-Z_]+' work/apktool/AndroidManifest.xml 2>/dev/null | sort -u | head -30
+            echo
+            echo "Engine / framework signals"
+            for sig in lib/arm64-v8a/libunity.so lib/armeabi-v7a/libunity.so lib/arm64-v8a/libflutter.so lib/arm64-v8a/libreactnativejni.so lib/arm64-v8a/libcocos2d.so lib/arm64-v8a/libgodot_android.so assets/www/cordova.js assets/www/index.html assets/bin/Data assets/UnityPlayer; do
+              if unzip -l /tmp/app.apk "$sig" 2>/dev/null | grep -q "$sig"; then echo "  found: $sig"; fi
+            done
+            echo
+            echo "What was recovered"
+            echo "  images: $(find sorted/images -type f | wc -l)"
+            echo "  audio: $(find sorted/audio -type f | wc -l)"
+            echo "  config xml: $(find sorted/config -type f -name '*.xml' | wc -l)"
+            echo "  assets: $(find sorted/assets -type f | wc -l)"
+            echo "  code files (smali/java): $(find sorted/code -type f | wc -l)"
+            echo
+            echo "Honest limits"
+            echo "  - decompilation almost never returns the original project or its source layout"
+            echo "  - native libraries (.so) are not turned back into readable source here"
+            echo "  - encrypted or packed games (common with Unity IL2CPP plus protectors) expose few or no readable assets"
+            echo "  - jadx can fail on obfuscated or split APKs; see jadx.log"
+          } > report.txt
+          cat report.txt
+        env:
+          FILE_NAME: ${{ inputs.file_name }}
+
+      - name: Zip the result
+        run: |
+          set -euo pipefail
+          zip -qr result.zip sorted report.txt
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gab-${{ inputs.job }}
+          path: result.zip
+          retention-days: 1
+
+      - name: Report to the bot
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            curl -fsS -X POST "$WORKER/job/$JOB/done" -H 'content-type: application/json' -d '{"ok":true}' || true
+          else
+            curl -fsS -X POST "$WORKER/job/$JOB/done" -H 'content-type: application/json' -d '{"ok":false,"reason":"analysis failed inside the runner, see the run log"}' || true
+          fi
