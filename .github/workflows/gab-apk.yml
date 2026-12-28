@@ -1,0 +1,109 @@
+name: GAB APK build
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: job id from the bot
+        required: true
+      app_name:
+        description: app display name
+        required: true
+      app_id:
+        description: android applicationId
+        required: true
+      dev:
+        description: developer name
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WORKER: https://gab-bot.kkvkkkkkkk100.workers.dev
+      JOB: ${{ inputs.job }}
+      APP_NAME: ${{ inputs.app_name }}
+      APP_ID: ${{ inputs.app_id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Fetch the project from the bot
+        run: |
+          set -euo pipefail
+          curl -fsSL "$WORKER/job/$JOB/source" -o /tmp/src.zip
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          unzip -q -o /tmp/src.zip -d /tmp/src
+          INDEX=$(find /tmp/src -name index.html -print -quit)
+          if [ -z "$INDEX" ]; then echo "the uploaded zip has no index.html" >&2; exit 1; fi
+          ROOT=$(dirname "$INDEX")
+          rm -rf apk/android/app/src/main/assets/www
+          mkdir -p apk/android/app/src/main/assets/www
+          cp -r "$ROOT/." apk/android/app/src/main/assets/www/
+          ls apk/android/app/src/main/assets/www | head -20
+
+      - name: Icon
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/iconwork
+          if curl -fsSL "$WORKER/job/$JOB/icon" -o /tmp/iconwork/icon.png; then
+            echo "using the icon sent by the user"
+          else
+            convert -size 512x512 gradient:'#8b5cf6-#22d3ee' /tmp/iconwork/icon.png
+            echo "no icon sent, generated a placeholder"
+          fi
+          for pair in 48:mdpi 72:hdpi 96:xhdpi 144:xxhdpi 192:xxxhdpi; do
+            px=${pair%%:*}
+            dpi=${pair##*:}
+            mkdir -p "apk/android/app/src/main/res/mipmap-$dpi"
+            convert /tmp/iconwork/icon.png -resize ${px}x${px} "apk/android/app/src/main/res/mipmap-$dpi/ic_launcher.png"
+          done
+
+      - name: App name and id
+        run: |
+          set -euo pipefail
+          CLEAN=$(printf '%s' "$APP_NAME" | sed 's/[&<>]//g')
+          cat > apk/android/app/src/main/res/values/strings.xml <<XML
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">${CLEAN}</string>
+          </resources>
+          XML
+          sed -i "s/applicationId \"[^\"]*\"/applicationId \"${APP_ID}\"/" apk/android/app/build.gradle
+          grep applicationId apk/android/app/build.gradle
+
+      - name: Build debug APK
+        working-directory: apk/android
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleDebug 2>&1 | tee /tmp/build.log
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gab-${{ inputs.job }}
+          path: apk/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 1
+
+      - name: Report to the bot
+        if: always()
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            curl -fsS -X POST "$WORKER/job/$JOB/done" -H 'content-type: application/json' -d '{"ok":true}' || true
+          else
+            REASON=$(tail -c 900 /tmp/build.log 2>/dev/null | tr '\n' ' ' | tr -d '"\\')
+            curl -fsS -X POST "$WORKER/job/$JOB/done" -H 'content-type: application/json' -d "{\"ok\":false,\"reason\":\"${REASON:-build failed}\"}" || true
+          fi
