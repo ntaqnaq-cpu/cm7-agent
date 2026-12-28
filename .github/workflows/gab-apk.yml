@@ -61,15 +61,16 @@ jobs:
           if curl -fsSL "$WORKER/job/$JOB/icon" -o /tmp/iconwork/icon.png; then
             echo "using the icon sent by the user"
           else
-            convert -size 512x512 gradient:'#8b5cf6-#22d3ee' /tmp/iconwork/icon.png
+            ffmpeg -loglevel error -y -f lavfi -i color=c=0x8b5cf6:s=512x512 -frames:v 1 /tmp/iconwork/icon.png
             echo "no icon sent, generated a placeholder"
           fi
           for pair in 48:mdpi 72:hdpi 96:xhdpi 144:xxhdpi 192:xxxhdpi; do
             px=${pair%%:*}
             dpi=${pair##*:}
             mkdir -p "apk/android/app/src/main/res/mipmap-$dpi"
-            convert /tmp/iconwork/icon.png -resize ${px}x${px} "apk/android/app/src/main/res/mipmap-$dpi/ic_launcher.png"
+            ffmpeg -loglevel error -y -i /tmp/iconwork/icon.png -vf "scale=${px}:${px}" "apk/android/app/src/main/res/mipmap-$dpi/ic_launcher.png"
           done
+          ls -l apk/android/app/src/main/res/mipmap-xxxhdpi/
 
       - name: App name and id
         run: |
